@@ -23,6 +23,27 @@ SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 ADMIN_IDS = {int(x.strip()) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()}
 dp = Dispatcher(storage=MemoryStorage())
 
+# Track bot messages per private chat so new screens can replace old bot messages.
+BOT_MESSAGE_IDS = {}
+
+async def clean_send(message: Message, text: str, reply_markup=None, **kwargs):
+    chat_id = message.chat.id
+    old_ids = BOT_MESSAGE_IDS.get(chat_id, [])
+    for mid in old_ids[-40:]:
+        try:
+            await message.bot.delete_message(chat_id, mid)
+        except Exception:
+            pass
+    BOT_MESSAGE_IDS[chat_id] = []
+    sent = await message.answer(text, reply_markup=reply_markup, **kwargs)
+    BOT_MESSAGE_IDS.setdefault(chat_id, []).append(sent.message_id)
+    return sent
+
+async def remember_sent(message: Message):
+    BOT_MESSAGE_IDS.setdefault(message.chat.id, []).append(message.message_id)
+    BOT_MESSAGE_IDS[message.chat.id] = BOT_MESSAGE_IDS[message.chat.id][-50:]
+
+
 MENU = InlineKeyboardMarkup(inline_keyboard=[
     [InlineKeyboardButton(text="🔎 Kino qidirish", callback_data="search"),
      InlineKeyboardButton(text="🎬 Kino katalogi", callback_data="catalog")],
@@ -58,9 +79,13 @@ def cancel_kb():
 
 async def edit_or_send(message: Message, text: str, reply_markup=None):
     try:
-        await message.edit_text(text, reply_markup=reply_markup)
+        edited = await message.edit_text(text, reply_markup=reply_markup)
+        BOT_MESSAGE_IDS.setdefault(message.chat.id, [])
+        if message.message_id not in BOT_MESSAGE_IDS[message.chat.id]:
+            BOT_MESSAGE_IDS[message.chat.id].append(message.message_id)
+        return edited
     except Exception:
-        await message.answer(text, reply_markup=reply_markup)
+        return await clean_send(message, text, reply_markup=reply_markup)
 
 def add_back(kb):
     rows = [list(row) for row in kb.inline_keyboard] if kb else []
@@ -140,7 +165,7 @@ async def start(message: Message):
     except Exception as e:
         log.exception("User registration failed")
         suffix = "\n\n⚠️ Baza ulanishi sozlanmagan yoki xato. Admin sozlamalarni tekshirishi kerak."
-    await message.answer("🎬 <b>KinoBot</b>ga xush kelibsiz!\nKino toping, saqlang va tomosha ro‘yxatingizni boshqaring." + suffix, reply_markup=MENU)
+    await clean_send(message, "🎬 <b>KinoBot</b>ga xush kelibsiz!\nKino toping, saqlang va tomosha ro‘yxatingizni boshqaring." + suffix, reply_markup=MENU)
 
 @dp.message(Command("help"))
 async def help_cmd(message: Message):
@@ -391,6 +416,17 @@ def movie_kb(mid):
         [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")]
     ])
 
+def catalog_caption(items):
+    parts = ["🎬 <b>Kino katalogi</b>", "Kerakli filmni nomi orqali tanlang:"]
+    for idx, movie in enumerate(items, 1):
+        title = escape(movie.get("title_uz") or movie.get("title_ru") or "Nomsiz")
+        year = f" ({movie['release_year']})" if movie.get("release_year") else ""
+        desc = (movie.get("synopsis_uz") or "Tavsif kiritilmagan.").strip()
+        if len(desc) > 180:
+            desc = desc[:177] + "..."
+        parts.append(f"\n<b>{idx}. {title}{year}</b>\n{escape(desc)}")
+    return "\n".join(parts)
+
 def catalog_keyboard(items):
     rows = []
     for movie in items:
@@ -405,11 +441,11 @@ async def catalog(c: CallbackQuery):
     try:
         items = await published_movies(50)
         if not items:
-            return await c.message.edit_text("🎬 <b>Katalog hozircha bo‘sh.</b>", reply_markup=back_kb())
+            return await edit_or_send(c.message, "🎬 <b>Katalog hozircha bo‘sh.</b>", reply_markup=back_kb())
         await c.message.edit_text("🎬 <b>Kino katalogi</b>\n\nKerakli kinoni tanlang:", reply_markup=catalog_keyboard(items))
     except Exception:
         log.exception("Catalog load failed")
-        await c.message.edit_text("❌ Katalogni yuklashda xatolik.", reply_markup=back_kb())
+        await edit_or_send(c.message, "❌ Katalogni yuklashda xatolik.", reply_markup=back_kb())
 
 @dp.callback_query(F.data.startswith("movie:"))
 async def movie_detail(c: CallbackQuery, bot: Bot):
@@ -449,10 +485,10 @@ async def movie_detail(c: CallbackQuery, bot: Bot):
                 await bot.send_document(c.from_user.id, file_id)
         else:
             detail += "\n\n⚠️ Video fayli topilmadi."
-        await c.message.edit_text(detail, reply_markup=kb)
+        await edit_or_send(c.message, detail, reply_markup=kb)
     except Exception:
         log.exception("Movie detail/playback failed")
-        await c.message.edit_text("❌ Kino yoki video yuklanmadi.", reply_markup=back_kb())
+        await edit_or_send(c.message, "❌ Kino yoki video yuklanmadi.", reply_markup=back_kb())
 
 @dp.callback_query(F.data.startswith("rateopen:"))
 async def open_rating(c: CallbackQuery):
@@ -521,7 +557,7 @@ async def show_saved(c, table, title):
         await c.answer()
         if not items:
             return await c.message.edit_text(f"📂 {title} ro‘yxati hozircha bo‘sh.", reply_markup=back_kb())
-        await c.message.edit_text(f"📂 <b>{title}</b>\nKinoni tanlang:", reply_markup=catalog_keyboard(items))
+        await c.message.edit_text(catalog_caption(items), reply_markup=catalog_keyboard(items))
     except Exception:
         log.exception("Saved list load failed")
         await c.message.edit_text("❌ Ro‘yxatni yuklashda xatolik.", reply_markup=back_kb())
