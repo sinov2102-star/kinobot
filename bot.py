@@ -175,7 +175,7 @@ async def begin_add_movie(message: Message, state: FSMContext, user_id: int):
         return await message.answer("⛔ Ruxsat yo‘q.")
     await state.clear()
     await state.set_state(AddMovie.title_uz)
-    await message.answer("🎄 <b>Yangi kino qo‘shish</b>\n\n1️⃣ Kino nomini o‘zbekcha yuboring:", reply_markup=cancel_kb())
+    await message.answer("🎄 <b>Yangi kino qo‘shish</b>\n\n1️⃣ Kino nomini o‘zbekcha yuboring:", reply_markup=None)
 
 @dp.message(Command("addmovie"))
 async def add_movie_start(message: Message, state: FSMContext):
@@ -184,7 +184,7 @@ async def add_movie_start(message: Message, state: FSMContext):
 @dp.message(AddMovie.title_uz)
 async def add_title_uz(message: Message, state: FSMContext):
     if not message.text or not message.text.strip():
-        return await message.answer("✍️ Kino nomini matn ko‘rinishida yuboring.")
+        return await message.answer("✍️ Kino nomini matn ko‘rinishida yuboring.\n✖️ Bekor qilish: /cancel")
     await state.update_data(title_uz=message.text.strip())
     await state.set_state(AddMovie.video)
     await message.answer("2️⃣ 🎥 <b>Endi kinoning videosini yuboring.</b>\n\nTelegram orqali video fayl sifatida jo‘nating. Video qabul qilingach, qolgan ma’lumotlarni so‘rayman.", reply_markup=cancel_kb())
@@ -227,7 +227,7 @@ async def add_title_ru(message: Message, state: FSMContext):
          InlineKeyboardButton(text="🐻 Multfilm", callback_data="addtype:cartoon")],
         [InlineKeyboardButton(text="🎞 Hujjatli film", callback_data="addtype:documentary")]
     ])
-    await message.answer("4️⃣ <b>Kontent turini tanlang:</b>", reply_markup=add_back(kb))
+    await message.answer("4️⃣ <b>Kontent turini tanlang:</b>\n✖️ Bekor qilish: /cancel", reply_markup=kb)
 
 @dp.callback_query(F.data.startswith("addtype:"))
 async def add_type(c: CallbackQuery, state: FSMContext):
@@ -251,7 +251,7 @@ async def add_type(c: CallbackQuery, state: FSMContext):
         [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")]
     ])
     await c.answer("Tur tanlandi")
-    await c.message.answer(f"✅ Tanlandi: {labels[val]}\n\n5️⃣ <b>Chiqqan yilini tanlang:</b>", reply_markup=kb)
+    await c.message.answer(f"✅ Tanlandi: {labels[val]}\n\n5️⃣ <b>Chiqqan yilini tanlang:</b>\n✖️ Bekor qilish: /cancel", reply_markup=kb)
 
 @dp.callback_query(F.data.startswith("addyear:"))
 async def add_year_choice(c: CallbackQuery, state: FSMContext):
@@ -261,12 +261,12 @@ async def add_year_choice(c: CallbackQuery, state: FSMContext):
     if value == "custom":
         await state.set_state(AddMovie.custom_year)
         await c.answer()
-        return await c.message.answer("📅 Yilni raqam bilan yuboring (masalan: 2020):", reply_markup=back_kb())
+        return await c.message.answer("📅 Yilni raqam bilan yuboring (masalan: 2020).\n✖️ Bekor qilish: /cancel")
     year = int(value)
     await state.update_data(release_year=year or None)
     await state.set_state(AddMovie.description)
     await c.answer("Yil tanlandi")
-    await c.message.answer("6️⃣ 📝 <b>Kino haqida qisqa tavsif yuboring:</b>", reply_markup=back_kb())
+    await c.message.answer("6️⃣ 📝 <b>Kino haqida qisqa tavsif yuboring:</b>\n✖️ Bekor qilish: /cancel")
 
 @dp.message(AddMovie.custom_year)
 async def add_custom_year(message: Message, state: FSMContext):
@@ -278,7 +278,7 @@ async def add_custom_year(message: Message, state: FSMContext):
         return await message.answer("⚠️ Yil 1888–2200 oralig‘ida bo‘lishi kerak.")
     await state.update_data(release_year=year)
     await state.set_state(AddMovie.description)
-    await message.answer("6️⃣ 📝 <b>Kino haqida qisqa tavsif yuboring:</b>", reply_markup=back_kb())
+    await message.answer("6️⃣ 📝 <b>Kino haqida qisqa tavsif yuboring:</b>\n✖️ Bekor qilish: /cancel")
 
 @dp.message(AddMovie.description)
 async def add_desc(message: Message, state: FSMContext):
