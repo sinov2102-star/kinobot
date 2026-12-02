@@ -689,7 +689,7 @@ async def successful_payment(message: Message):
 @dp.callback_query(F.data == "ai")
 async def ai(c: CallbackQuery):
     await c.answer()
-    await c.message.answer("🤖 AI tavsiyasi hozircha ulanmagan. Gemini API kaliti va katalogga asoslangan tavsiya algoritmi keyingi bosqichda ulanadi.", reply_markup=back_kb())
+    await c.message.edit_text("🤖 AI tavsiyasi hozircha ulanmagan. Gemini API kaliti va katalogga asoslangan tavsiya algoritmi keyingi bosqichda ulanadi.", reply_markup=back_kb())
 
 async def main():
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
