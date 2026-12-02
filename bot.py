@@ -377,12 +377,13 @@ async def text_router(message: Message, state: FSMContext):
     if await state.get_state() == "searching":
         await state.clear()
         try:
-            items = await published_movies(10, message.text.strip())
-            if not items: return await message.answer("🔎 Hech narsa topilmadi.", reply_markup=back_kb())
-            for m in items: await message.answer(movie_text(m), parse_mode="HTML", reply_markup=add_back(movie_kb(m["id"])))
-        except Exception as e:
-            await message.answer(f"Qidiruv xatosi: {escape(str(e))}", reply_markup=back_kb())
-        return
+            items = await published_movies(50, message.text.strip())
+            if not items:
+                return await message.answer("🔎 Hech narsa topilmadi.", reply_markup=back_kb())
+            await message.answer("🔎 <b>Qidiruv natijalari</b>\nKinoni tanlang:", reply_markup=catalog_keyboard(items))
+        except Exception:
+            log.exception("Movie search failed")
+            await message.answer("❌ Qidiruvda xatolik yuz berdi.", reply_markup=back_kb())
 
 def movie_kb(mid):
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -519,11 +520,12 @@ async def show_saved(c, table, title):
         u = await ensure_user(c.from_user)
         items = await user_movie_list(table, u["id"])
         await c.answer()
-        if not items: return await c.message.answer(f"📂 {title} ro‘yxati hozircha bo‘sh.", reply_markup=back_kb())
-        for m in items: await c.message.answer(movie_text(m), parse_mode="HTML", reply_markup=movie_kb(m["id"]))
-    except Exception as e:
-        await c.answer()
-        await c.message.answer(f"Xatolik: {escape(str(e))}", reply_markup=back_kb())
+        if not items:
+            return await c.message.edit_text(f"📂 {title} ro‘yxati hozircha bo‘sh.", reply_markup=back_kb())
+        await c.message.edit_text(f"📂 <b>{title}</b>\nKinoni tanlang:", reply_markup=catalog_keyboard(items))
+    except Exception:
+        log.exception("Saved list load failed")
+        await c.message.edit_text("❌ Ro‘yxatni yuklashda xatolik.", reply_markup=back_kb())
 
 @dp.callback_query(F.data == "favorites")
 async def favorites(c: CallbackQuery): await show_saved(c, "favorites", "Sevimlilar")
@@ -535,11 +537,17 @@ async def watch_later(c: CallbackQuery): await show_saved(c, "watch_later", "Key
 async def top10(c: CallbackQuery):
     await c.answer()
     try:
-        items = await api("GET", "movies", {"status":"eq.published","select":"id,title_uz,title_ru,release_year,content_type,synopsis_uz,average_rating","order":"average_rating.desc","limit":"10"})
-        if not items: return await c.message.answer("🏆 TOP-10 uchun katalogda kino yo‘q.", reply_markup=back_kb())
-        for i,m in enumerate(items,1):
-            await c.message.answer(f"#{i}\n"+movie_text(m), parse_mode="HTML", reply_markup=movie_kb(m["id"]))
-    except Exception as e: await c.message.answer(f"Xatolik: {escape(str(e))}", reply_markup=back_kb())
+        items = await api("GET", "movies", {
+            "status": "eq.published",
+            "select": "id,title_uz,title_ru,release_year,content_type,synopsis_uz,average_rating",
+            "order": "average_rating.desc", "limit": "10"
+        })
+        if not items:
+            return await c.message.edit_text("🏆 TOP-10 hozircha bo‘sh.", reply_markup=back_kb())
+        await c.message.edit_text("🏆 <b>TOP-10 kinolar</b>\nTanlash uchun nomini bosing:", reply_markup=catalog_keyboard(items))
+    except Exception:
+        log.exception("TOP10 load failed")
+        await c.message.edit_text("❌ TOP-10 yuklanmadi.", reply_markup=back_kb())
 
 @dp.callback_query(F.data == "profile")
 async def profile(c: CallbackQuery):
@@ -547,19 +555,14 @@ async def profile(c: CallbackQuery):
     try:
         u = await ensure_user(c.from_user)
         active = await api("GET", "subscriptions", {
-            "user_id": f"eq.{u['id']}",
-            "status": "eq.active",
+            "user_id": f"eq.{u['id']}", "status": "eq.active",
             "ends_at": f"gt.{datetime.now(timezone.utc).isoformat()}",
-            "select": "ends_at",
-            "order": "ends_at.desc",
-            "limit": "1"
+            "select": "ends_at", "order": "ends_at.desc", "limit": "1"
         })
-        if active:
-            sub_text = f"💎 Premium — {active[0]['ends_at'][:10]} gacha"
-        else:
-            sub_text = "🆓 Free"
-        await c.message.answer(
-            f"👤 <b>Profil</b>\n🆔 ID: <code>{u['telegram_id']}</code>\n🌐 Til: O‘zbekcha\n🎟 Obuna: {sub_text}"
+        sub_text = f"💎 Premium — {active[0]['ends_at'][:10]} gacha" if active else "🆓 Free"
+        await c.message.edit_text(
+            f"👤 <b>Profil</b>\n🆔 ID: <code>{u['telegram_id']}</code>\n🌐 Til: O‘zbekcha\n🎟 Obuna: {sub_text}",
+            reply_markup=back_kb()
         )
     except Exception:
         log.exception("Profile load failed")
