@@ -175,7 +175,7 @@ async def begin_add_movie(message: Message, state: FSMContext, user_id: int):
         return await message.answer("⛔ Ruxsat yo‘q.")
     await state.clear()
     await state.set_state(AddMovie.title_uz)
-    await message.answer("🎄 <b>Yangi kino qo‘shish</b>\n\n1️⃣ Kino nomini o‘zbekcha yuboring:", reply_markup=None)
+    await message.answer("🎄 <b>Yangi kino qo‘shish</b>\n\n1️⃣ Kino nomini o‘zbekcha yuboring.\n✖️ Bekor qilish: /cancel")
 
 @dp.message(Command("addmovie"))
 async def add_movie_start(message: Message, state: FSMContext):
@@ -187,7 +187,7 @@ async def add_title_uz(message: Message, state: FSMContext):
         return await message.answer("✍️ Kino nomini matn ko‘rinishida yuboring.\n✖️ Bekor qilish: /cancel")
     await state.update_data(title_uz=message.text.strip())
     await state.set_state(AddMovie.video)
-    await message.answer("2️⃣ 🎥 <b>Endi kinoning videosini yuboring.</b>\n\nTelegram orqali video fayl sifatida jo‘nating. Video qabul qilingach, qolgan ma’lumotlarni so‘rayman.", reply_markup=cancel_kb())
+    await message.answer("2️⃣ 🎥 <b>Endi video faylni yuboring.</b>\nMP4, MOV, MKV, AVI, WEBM va boshqa video formatlari qabul qilinadi.\n✖️ Bekor qilish: /cancel")
 
 @dp.message(AddMovie.video, F.video)
 async def add_movie_video(message: Message, state: FSMContext):
@@ -555,17 +555,15 @@ async def profile(c: CallbackQuery):
             "limit": "1"
         })
         if active:
-            await api("PATCH", "users", {"id": f"eq.{u['id']}"}, {})
             sub_text = f"💎 Premium — {active[0]['ends_at'][:10]} gacha"
         else:
-            await api("PATCH", "users", {"id": f"eq.{u['id']}"}, {})
             sub_text = "🆓 Free"
         await c.message.answer(
             f"👤 <b>Profil</b>\n🆔 ID: <code>{u['telegram_id']}</code>\n🌐 Til: O‘zbekcha\n🎟 Obuna: {sub_text}"
         )
     except Exception:
         log.exception("Profile load failed")
-        await c.message.answer("❌ Profilni yuklashda xatolik yuz berdi.", reply_markup=back_kb())
+        await c.message.edit_text("❌ Profilni yuklashda xatolik yuz berdi.", reply_markup=back_kb())
 
 PREMIUM_PRICE_UZS = 19990
 PREMIUM_PRICE_STARS = 199
@@ -680,7 +678,6 @@ async def successful_payment(message: Message):
         })
         await api("PATCH", "payments", {"provider":"eq.telegram_stars", "provider_payment_id":f"eq.{provider_id}"},
                   {"subscription_id": subscription[0]["id"]})
-        await api("PATCH", "users", {"id":f"eq.{user['id']}"}, {})
         await message.answer("🎉 <b>To‘lov muvaffaqiyatli!</b>\n💎 KinoBot Premium 30 kun faollashtirildi. Yoqimli tomosha!")
     except Exception:
         log.exception("Successful Stars payment processing failed")
