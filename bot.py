@@ -335,7 +335,7 @@ async def remove_movie_confirm(c: CallbackQuery):
 async def search_btn(c: CallbackQuery, state: FSMContext):
     await c.answer()
     await state.set_state("searching")
-    await c.message.answer("🔎 Kino nomini yuboring:")
+    await c.message.answer("🔎 Kino nomini yuboring:", reply_markup=back_kb())
 
 @dp.message(F.text, F.text.len() > 0)
 async def text_router(message: Message, state: FSMContext):
@@ -343,10 +343,10 @@ async def text_router(message: Message, state: FSMContext):
         await state.clear()
         try:
             items = await published_movies(10, message.text.strip())
-            if not items: return await message.answer("Hech narsa topilmadi.")
+            if not items: return await message.answer("🔎 Hech narsa topilmadi.", reply_markup=back_kb())
             for m in items: await message.answer(movie_text(m), parse_mode="HTML", reply_markup=add_back(movie_kb(m["id"])))
         except Exception as e:
-            await message.answer(f"Qidiruv xatosi: {escape(str(e))}")
+            await message.answer(f"Qidiruv xatosi: {escape(str(e))}", reply_markup=back_kb())
         return
 
 def movie_kb(mid):
@@ -361,9 +361,9 @@ async def catalog(c: CallbackQuery):
     await c.answer()
     try:
         items = await published_movies(10)
-        if not items: return await c.message.answer("Katalog hozircha bo‘sh. Admin /addmovie orqali kino qo‘shishi mumkin.")
+        if not items: return await c.message.answer("🎬 Katalog hozircha bo‘sh.", reply_markup=back_kb())
         for m in items: await c.message.answer(movie_text(m), parse_mode="HTML", reply_markup=movie_kb(m["id"]))
-    except Exception as e: await c.message.answer(f"Baza xatosi: {escape(str(e))}")
+    except Exception as e: await c.message.answer(f"Baza xatosi: {escape(str(e))}", reply_markup=back_kb())
 
 async def save_user_movie(c, table, mid):
     try:
@@ -387,11 +387,11 @@ async def show_saved(c, table, title):
         u = await ensure_user(c.from_user)
         items = await user_movie_list(table, u["id"])
         await c.answer()
-        if not items: return await c.message.answer(f"{title} ro‘yxati hozircha bo‘sh.")
+        if not items: return await c.message.answer(f"📂 {title} ro‘yxati hozircha bo‘sh.", reply_markup=back_kb())
         for m in items: await c.message.answer(movie_text(m), parse_mode="HTML", reply_markup=movie_kb(m["id"]))
     except Exception as e:
         await c.answer()
-        await c.message.answer(f"Xatolik: {escape(str(e))}")
+        await c.message.answer(f"Xatolik: {escape(str(e))}", reply_markup=back_kb())
 
 @dp.callback_query(F.data == "favorites")
 async def favorites(c: CallbackQuery): await show_saved(c, "favorites", "Sevimlilar")
@@ -404,10 +404,10 @@ async def top10(c: CallbackQuery):
     await c.answer()
     try:
         items = await api("GET", "movies", {"status":"eq.published","select":"id,title_uz,title_ru,release_year,content_type,synopsis_uz,average_rating","order":"average_rating.desc","limit":"10"})
-        if not items: return await c.message.answer("TOP-10 uchun katalogda kino yo‘q.")
+        if not items: return await c.message.answer("🏆 TOP-10 uchun katalogda kino yo‘q.", reply_markup=back_kb())
         for i,m in enumerate(items,1):
             await c.message.answer(f"#{i}\n"+movie_text(m), parse_mode="HTML", reply_markup=movie_kb(m["id"]))
-    except Exception as e: await c.message.answer(f"Xatolik: {escape(str(e))}")
+    except Exception as e: await c.message.answer(f"Xatolik: {escape(str(e))}", reply_markup=back_kb())
 
 @dp.callback_query(F.data == "profile")
 async def profile(c: CallbackQuery):
