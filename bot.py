@@ -409,7 +409,10 @@ async def search_btn(c: CallbackQuery, state: FSMContext):
 
 @dp.message(F.text, F.text.len() > 0)
 async def text_router(message: Message, state: FSMContext):
-    if await state.get_state() == "searching":
+    current_state = await state.get_state()
+    if current_state == AiRecommendation.preference.state:
+        return await ai_preference(message, state)
+    if current_state == "searching":
         await state.clear()
         try:
             items = await published_movies(50, message.text.strip())
