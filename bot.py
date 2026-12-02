@@ -51,6 +51,17 @@ def back_kb():
         [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")]
     ])
 
+def cancel_kb():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✖️ Bekor qilish", callback_data="add:cancel")]
+    ])
+
+async def edit_or_send(message: Message, text: str, reply_markup=None):
+    try:
+        await message.edit_text(text, reply_markup=reply_markup)
+    except Exception:
+        await message.answer(text, reply_markup=reply_markup)
+
 def add_back(kb):
     rows = [list(row) for row in kb.inline_keyboard] if kb else []
     rows.append([InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")])
@@ -60,7 +71,22 @@ def add_back(kb):
 async def back_to_menu(c: CallbackQuery, state: FSMContext):
     await state.clear()
     await c.answer("Bosh menyu")
-    await c.message.answer("🎄 <b>KinoBot — bosh menyu</b>\n❄️ Kerakli bo‘limni tanlang:", reply_markup=MENU)
+    await edit_or_send(c.message, "🎬 <b>KinoBot</b>\nKerakli bo‘limni tanlang:", MENU)
+
+@dp.callback_query(F.data == "add:cancel")
+async def cancel_add_flow(c: CallbackQuery, state: FSMContext):
+    if c.from_user.id not in ADMIN_IDS:
+        return await c.answer("Ruxsat yo‘q", show_alert=True)
+    await state.clear()
+    await c.answer("Bekor qilindi")
+    await edit_or_send(c.message, "✖️ <b>Kino qo‘shish bekor qilindi.</b>\n/admin — boshqaruv paneli")
+
+@dp.message(Command("cancel"))
+async def cancel_command(message: Message, state: FSMContext):
+    if message.from_user.id not in ADMIN_IDS:
+        return await message.answer("⛔ Bu buyruq faqat admin uchun.")
+    await state.clear()
+    await message.answer("✖️ <b>Joriy amal bekor qilindi.</b>\n/admin — boshqaruv paneli")
 
 def db_ready():
     return bool(SUPABASE_URL and SUPABASE_KEY)
@@ -149,7 +175,7 @@ async def begin_add_movie(message: Message, state: FSMContext, user_id: int):
         return await message.answer("⛔ Ruxsat yo‘q.")
     await state.clear()
     await state.set_state(AddMovie.title_uz)
-    await message.answer("🎄 <b>Yangi kino qo‘shish</b>\n\n1️⃣ Kino nomini o‘zbekcha yuboring:", reply_markup=back_kb())
+    await message.answer("🎄 <b>Yangi kino qo‘shish</b>\n\n1️⃣ Kino nomini o‘zbekcha yuboring:", reply_markup=cancel_kb())
 
 @dp.message(Command("addmovie"))
 async def add_movie_start(message: Message, state: FSMContext):
@@ -161,7 +187,7 @@ async def add_title_uz(message: Message, state: FSMContext):
         return await message.answer("✍️ Kino nomini matn ko‘rinishida yuboring.")
     await state.update_data(title_uz=message.text.strip())
     await state.set_state(AddMovie.video)
-    await message.answer("2️⃣ 🎥 <b>Endi kinoning videosini yuboring.</b>\n\nTelegram orqali video fayl sifatida jo‘nating. Video qabul qilingach, qolgan ma’lumotlarni so‘rayman.", reply_markup=back_kb())
+    await message.answer("2️⃣ 🎥 <b>Endi kinoning videosini yuboring.</b>\n\nTelegram orqali video fayl sifatida jo‘nating. Video qabul qilingach, qolgan ma’lumotlarni so‘rayman.", reply_markup=cancel_kb())
 
 @dp.message(AddMovie.video, F.video)
 async def add_movie_video(message: Message, state: FSMContext):
