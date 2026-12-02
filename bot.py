@@ -344,11 +344,25 @@ async def pay_stars(c: CallbackQuery, bot: Bot):
 
 @dp.pre_checkout_query()
 async def pre_checkout(pre_checkout_query: PreCheckoutQuery):
+    expected_payload = f"kinobot_premium_30_{pre_checkout_query.from_user.id}"
+    if (pre_checkout_query.invoice_payload != expected_payload
+            or pre_checkout_query.currency != "XTR"
+            or pre_checkout_query.total_amount != PREMIUM_PRICE_STARS):
+        return await pre_checkout_query.answer(
+            ok=False,
+            error_message="To‘lov ma’lumotlari mos kelmadi. Iltimos, qayta urinib ko‘ring."
+        )
     await pre_checkout_query.answer(ok=True)
 
 @dp.message(F.successful_payment)
 async def successful_payment(message: Message):
     payment = message.successful_payment
+    expected_payload = f"kinobot_premium_30_{message.from_user.id}"
+    if (payment.invoice_payload != expected_payload
+            or payment.currency != "XTR"
+            or payment.total_amount != PREMIUM_PRICE_STARS):
+        log.error("Unexpected successful payment payload/amount from user %s", message.from_user.id)
+        return await message.answer("⚠️ To‘lov ma’lumotlarini tekshirishda xatolik. Admin bilan bog‘laning.")
     try:
         user = await ensure_user(message.from_user)
         provider_id = payment.telegram_payment_charge_id
