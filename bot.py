@@ -245,9 +245,8 @@ def admin_menu_kb():
          InlineKeyboardButton(text="🗑 Kino arxivlash", callback_data="admin:remove")],
         [InlineKeyboardButton(text="📊 Statistika", callback_data="admin:stats"),
          InlineKeyboardButton(text="🗂 Kategoriyalar", callback_data="admin:categories")],
-        [InlineKeyboardButton(text="📢 Reklamalar", callback_data="admin:ads"),
+        [InlineKeyboardButton(text="🤝 Homiylar", callback_data="admin:sponsor"),
          InlineKeyboardButton(text="👥 Adminlar", callback_data="admin:admins")],
-        [InlineKeyboardButton(text="🤝 Homiy / majburiy kanal", callback_data="admin:sponsor")],
         [InlineKeyboardButton(text="🏠 Foydalanuvchi menyusi", callback_data="back:menu")]
     ])
 
@@ -259,7 +258,7 @@ async def admin(message: Message):
         "🛠 <b>KinoBot — Boshqaruv paneli</b>\n\n"
         "📊 Statistika — foydalanuvchi, kino va obunalar holati.\n"
         "🗂 Kategoriyalar — katalog bo‘limlarini boshqarish.\n"
-        "📢 Reklamalar — reklama yaratish va faollashtirish.\n"
+        "🤝 Homiylar — homiy kanallarni qo‘shish va olib tashlash.\n"
         "👥 Adminlar — admin qo‘shish va o‘chirish (faqat asosiy egalar).",
         reply_markup=admin_menu_kb())
 
@@ -513,33 +512,59 @@ async def set_bot_setting(key: str, value):
     else:
         await api("POST", "bot_settings", payload={"key": key, "value": value})
 
+async def get_sponsor_channels():
+    channels = await get_bot_setting("sponsor_channels", [])
+    if isinstance(channels, str):
+        try:
+            import json
+            channels = json.loads(channels)
+        except Exception:
+            channels = []
+    if not isinstance(channels, list):
+        channels = []
+    # Migrate the previous single-channel setting without requiring a DB migration.
+    legacy = await get_bot_setting("mandatory_channel", "")
+    legacy_url = await get_bot_setting("mandatory_channel_url", "")
+    if legacy and not any(x.get("username") == legacy for x in channels if isinstance(x, dict)):
+        channels.append({"username": legacy, "url": legacy_url or "https://t.me/"})
+        await set_bot_setting("sponsor_channels", channels)
+        await set_bot_setting("mandatory_channel", "")
+        await set_bot_setting("mandatory_channel_url", "")
+    return [x for x in channels if isinstance(x, dict) and x.get("username") and x.get("url")]
+
+
 @dp.callback_query(F.data == "admin:sponsor")
 async def admin_sponsor(c: CallbackQuery):
     if not await is_admin_user(c.from_user.id):
         return await c.answer("Ruxsat yo‘q", show_alert=True)
     await c.answer()
     try:
-        channel = await get_bot_setting("mandatory_channel", "")
-        url = await get_bot_setting("mandatory_channel_url", "")
-        status = f"Faol kanal: <b>{escape(str(channel))}</b>\nHavola: {escape(str(url))}" if channel else "Majburiy obuna hozircha o‘chirilgan."
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🔄 Homiy kanalini almashtirish", callback_data="admin:sponsor:set")],
-            [InlineKeyboardButton(text="🗑 Majburiy obunani o‘chirish", callback_data="admin:sponsor:disable")],
-            [InlineKeyboardButton(text="⬅️ Admin panel", callback_data="admin:home")]
-        ])
-        await edit_or_send(c.message, "🤝 <b>Homiy / majburiy kanal</b>\n\n"+status+"\n\nBot kanalga administrator qilib qo‘yilishi shart.", kb)
+        channels = await get_sponsor_channels()
+        lines = ["🤝 <b>Homiy kanallar</b>", "", f"Jami homiylar: <b>{len(channels)}</b>"]
+        buttons = [[InlineKeyboardButton(text="➕ Homiy qo‘shish", callback_data="admin:sponsor:add")]]
+        for i, channel in enumerate(channels):
+            username = channel["username"]
+            lines.append(f"{i + 1}. <b>{escape(username)}</b>")
+            buttons.append([InlineKeyboardButton(
+                text=f"🗑 Olib tashlash: {username}"[:60],
+                callback_data=f"admin:sponsor:remove:{i}"
+            )])
+        buttons.append([InlineKeyboardButton(text="⬅️ Admin panel", callback_data="admin:home")])
+        await edit_or_send(c.message, "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons))
     except Exception:
-        log.exception("Sponsor settings read failed")
-        await edit_or_send(c.message, "❌ Kanal sozlamalarini o‘qib bo‘lmadi.", reply_markup=back_kb())
+        log.exception("Sponsor list load failed")
+        await edit_or_send(c.message, "❌ Homiylar ro‘yxatini yuklab bo‘lmadi.", reply_markup=back_kb())
 
-@dp.callback_query(F.data == "admin:sponsor:set")
-async def admin_sponsor_set(c: CallbackQuery, state: FSMContext):
+
+@dp.callback_query(F.data == "admin:sponsor:add")
+async def admin_sponsor_add(c: CallbackQuery, state: FSMContext):
     if not await is_admin_user(c.from_user.id):
         return await c.answer("Ruxsat yo‘q", show_alert=True)
     await c.answer()
     await state.clear()
     await state.set_state(SponsorChannelFlow.username)
-    await clean_send(c.message, "🤝 <b>Homiy kanalini almashtirish</b>\n1/2 — Kanal username’ini yuboring. Masalan: <code>@kinobot_uz</code>")
+    await clean_send(c.message, "🤝 <b>Yangi homiy qo‘shish</b>\n1/2 — Kanal username’ini yuboring. Masalan: <code>@kinobot_uz</code>")
+
 
 @dp.message(SponsorChannelFlow.username)
 async def sponsor_channel_username(message: Message, state: FSMContext):
@@ -547,11 +572,12 @@ async def sponsor_channel_username(message: Message, state: FSMContext):
         await state.clear()
         return await clean_send(message, "⛔ Ruxsat yo‘q.")
     username = (message.text or "").strip()
-    if not username.startswith("@") or len(username) < 5:
+    if not username.startswith("@") or len(username) < 5 or any(ch.isspace() for ch in username):
         return await clean_send(message, "Kanal username’i @ bilan boshlanishi kerak. Masalan: @kinobot_uz")
     await state.update_data(channel=username)
     await state.set_state(SponsorChannelFlow.url)
     await clean_send(message, "2/2 — Kanalga obuna bo‘lish havolasini yuboring (https://t.me/...).")
+
 
 @dp.message(SponsorChannelFlow.url)
 async def sponsor_channel_url(message: Message, state: FSMContext):
@@ -563,31 +589,44 @@ async def sponsor_channel_url(message: Message, state: FSMContext):
         return await clean_send(message, "Havola https://t.me/ bilan boshlanishi kerak.")
     data = await state.get_data()
     try:
-        await set_bot_setting("mandatory_channel", data["channel"])
-        await set_bot_setting("mandatory_channel_url", url)
-        await audit_admin(message.from_user.id, "sponsor_channel_replaced", "channel", data["channel"], {"url": url})
+        channels = await get_sponsor_channels()
+        if any(x.get("username", "").lower() == data["channel"].lower() for x in channels):
+            await state.clear()
+            return await clean_send(message, "⚠️ Bu homiy kanal allaqachon qo‘shilgan.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🤝 Homiylar", callback_data="admin:sponsor")]
+            ]))
+        channels.append({"username": data["channel"], "url": url})
+        await set_bot_setting("sponsor_channels", channels)
+        await audit_admin(message.from_user.id, "sponsor_added", "channel", data["channel"], {"url": url})
         await state.clear()
-        await clean_send(message, "✅ <b>Homiy kanal almashtirildi.</b> Endi foydalanuvchilar botdan foydalanishdan oldin shu kanalga obuna bo‘lishi kerak.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🤝 Kanal sozlamalari", callback_data="admin:sponsor")],
+        await clean_send(message, "✅ <b>Homiy kanal qo‘shildi!</b>\nFoydalanuvchilar barcha faol homiy kanallarga obuna bo‘lgandan keyin botdan foydalanadi.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🤝 Homiylar ro‘yxati", callback_data="admin:sponsor")],
             [InlineKeyboardButton(text="⬅️ Admin panel", callback_data="admin:home")]
         ]))
     except Exception:
-        log.exception("Sponsor channel update failed")
+        log.exception("Sponsor channel add failed")
         await state.clear()
-        await clean_send(message, "❌ Kanalni saqlab bo‘lmadi. SQL migratsiya bajarilganini tekshiring.", reply_markup=back_kb())
+        await clean_send(message, "❌ Homiy kanalni saqlab bo‘lmadi.", reply_markup=back_kb())
 
-@dp.callback_query(F.data == "admin:sponsor:disable")
-async def admin_sponsor_disable(c: CallbackQuery):
+
+@dp.callback_query(F.data.startswith("admin:sponsor:remove:"))
+async def admin_sponsor_remove(c: CallbackQuery):
     if not await is_admin_user(c.from_user.id):
         return await c.answer("Ruxsat yo‘q", show_alert=True)
     try:
-        await set_bot_setting("mandatory_channel", "")
-        await set_bot_setting("mandatory_channel_url", "")
-        await audit_admin(c.from_user.id, "mandatory_channel_disabled", "channel", None, {})
+        index = int(c.data.rsplit(":", 1)[1])
+        channels = await get_sponsor_channels()
+        if index < 0 or index >= len(channels):
+            return await c.answer("Homiy kanal topilmadi", show_alert=True)
+        removed = channels.pop(index)
+        await set_bot_setting("sponsor_channels", channels)
+        await audit_admin(c.from_user.id, "sponsor_removed", "channel", removed["username"], {})
+        await c.answer("Homiy kanal olib tashlandi")
         await admin_sponsor(c)
     except Exception:
-        log.exception("Mandatory channel disable failed")
-        await c.answer("Xatolik", show_alert=True)
+        log.exception("Sponsor channel removal failed")
+        await c.answer("Homiy kanalni olib tashlab bo‘lmadi", show_alert=True)
+
 
 class MandatoryChannelMiddleware(BaseMiddleware):
     async def __call__(self, handler, event, data):
@@ -599,24 +638,30 @@ class MandatoryChannelMiddleware(BaseMiddleware):
         if await is_admin_user(user.id):
             return await handler(event, data)
         try:
-            channel = await get_bot_setting("mandatory_channel", "")
-            channel_url = await get_bot_setting("mandatory_channel_url", "")
+            channels = await get_sponsor_channels()
         except Exception:
-            log.exception("Mandatory channel settings unavailable; allowing update")
+            log.exception("Sponsor settings unavailable; allowing update")
             return await handler(event, data)
-        if not channel:
+        if not channels:
             return await handler(event, data)
-        try:
-            member = await data["bot"].get_chat_member(channel, user.id)
-            if member.status in ("creator", "administrator", "member") or (member.status == "restricted" and getattr(member, "is_member", False)):
-                return await handler(event, data)
-        except Exception:
-            log.exception("Mandatory channel membership check failed")
-        markup = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="📢 Kanalga obuna bo‘lish", url=channel_url or "https://t.me/")],
-            [InlineKeyboardButton(text="✅ Obunani tekshirish", callback_data="mandatory:check")]
-        ])
-        notice = "🔒 <b>KinoBotdan foydalanish uchun homiy kanalga obuna bo‘ling.</b>\nObuna bo‘lgach, «Obunani tekshirish» tugmasini bosing."
+        missing = []
+        for channel in channels:
+            try:
+                member = await data["bot"].get_chat_member(channel["username"], user.id)
+                is_member = member.status in ("creator", "administrator", "member") or (
+                    member.status == "restricted" and getattr(member, "is_member", False)
+                )
+                if not is_member:
+                    missing.append(channel)
+            except Exception:
+                log.exception("Sponsor membership check failed for %s", channel.get("username"))
+                missing.append(channel)
+        if not missing:
+            return await handler(event, data)
+        buttons = [[InlineKeyboardButton(text=f"📢 {x['username']}", url=x["url"])] for x in missing]
+        buttons.append([InlineKeyboardButton(text="✅ Obunani tekshirish", callback_data="mandatory:check")])
+        markup = InlineKeyboardMarkup(inline_keyboard=buttons)
+        notice = "🔒 <b>KinoBotdan foydalanish uchun quyidagi homiy kanallarga obuna bo‘ling.</b>\nBarchasiga obuna bo‘lgach, «Obunani tekshirish» tugmasini bosing."
         if isinstance(event, Message):
             await clean_send(event, notice, reply_markup=markup)
         elif isinstance(event, CallbackQuery):
