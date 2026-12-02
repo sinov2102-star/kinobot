@@ -784,8 +784,8 @@ async def ask_gemini(preference, movies):
         "Sen KinoBot ichidagi kino tavsiya AI yordamchisisan. Faqat berilgan katalogdagi "
         "kinolarni tavsiya qil; katalogda yo‘q nomlarni o‘ylab topma. O‘zbek tilida javob ber. "
         "Foydalanuvchi didi: " + preference[:500] +
-        "\\nKatalog: " + __import__("json").dumps(catalogue, ensure_ascii=False) +
-        "\\nEng mos 3 ta filmni tanla. Har biri uchun nomi va nima uchun mosligini 1-2 gapda yoz. "
+        "\nKatalog: " + __import__("json").dumps(catalogue, ensure_ascii=False) +
+        "\nEng mos 3 ta filmni tanla. Har biri uchun nomi va nima uchun mosligini 1-2 gapda yoz. "
         "Agar mos film bo‘lmasa, katalogda mos variant topilmaganini ayt."
     )
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
@@ -807,11 +807,11 @@ async def ai(c: CallbackQuery, state: FSMContext):
             return await edit_or_send(c.message, "🎬 Hozircha katalogda tavsiya qilish uchun kino yo‘q.", reply_markup=back_kb())
         if not GEMINI_API_KEY:
             return await edit_or_send(c.message,
-                "🤖 <b>AI tavsiyasi sozlanishi kerak</b>\\n\\nFadeHost → Environment Variables bo‘limiga <code>GEMINI_API_KEY</code> qo‘shing. Gemini API kalitini Google AI Studio’dan olasiz.",
+                "🤖 <b>AI tavsiyasi sozlanishi kerak</b>\n\nFadeHost → Environment Variables bo‘limiga <code>GEMINI_API_KEY</code> qo‘shing. Gemini API kalitini Google AI Studio’dan olasiz.",
                 reply_markup=back_kb())
         await state.set_state(AiRecommendation.preference)
         await clean_send(c.message,
-            "🤖 <b>AI kino tavsiyasi</b>\\n\\nQanday kino ko‘rishni xohlaysiz? Masalan: <i>jangari, kulgili, sirli detektiv, qisqa anime yoki oilaviy film</i>.\\n\\nDid va kayfiyatingizni yozing:",
+            "🤖 <b>AI kino tavsiyasi</b>\n\nQanday kino ko‘rishni xohlaysiz? Masalan: <i>jangari, kulgili, sirli detektiv, qisqa anime yoki oilaviy film</i>.\n\nDid va kayfiyatingizni yozing:",
             reply_markup=back_kb())
     except Exception:
         log.exception("AI recommendation initialization failed")
@@ -831,7 +831,7 @@ async def ai_preference(message: Message, state: FSMContext):
         if not allowed:
             await state.clear()
             return await clean_send(message,
-                "⛔ <b>Bugungi bepul AI tavsiya limitingiz tugadi.</b>\\nFree tarifda kuniga 3 ta tavsiya mavjud. Premium bilan cheksiz foydalanishingiz mumkin.",
+                "⛔ <b>Bugungi bepul AI tavsiya limitingiz tugadi.</b>\nFree tarifda kuniga 3 ta tavsiya mavjud. Premium bilan cheksiz foydalanishingiz mumkin.",
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                     [InlineKeyboardButton(text="💎 Premium", callback_data="premium")],
                     [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")]
@@ -845,7 +845,7 @@ async def ai_preference(message: Message, state: FSMContext):
         safe_answer = escape(answer[:3500])
         quota_note = "Cheksiz AI tavsiyasi" if premium else f"Bugun {used}/3 ta bepul tavsiya ishlatildi"
         await clean_send(message,
-            f"🤖 <b>Siz uchun AI tavsiyalari</b>\\n\\n{safe_answer}\\n\\n<code>{quota_note}</code>",
+            f"🤖 <b>Siz uchun AI tavsiyalari</b>\n\n{safe_answer}\n\n<code>{quota_note}</code>",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="🔄 Yana tavsiya", callback_data="ai")],
                 [InlineKeyboardButton(text="🎬 Katalog", callback_data="catalog"),
@@ -855,7 +855,7 @@ async def ai_preference(message: Message, state: FSMContext):
         log.exception("AI recommendation failed")
         await state.clear()
         err = "GEMINI_API_KEY sozlanmagan." if "GEMINI_API_KEY" in str(e) else "AI xizmatiga ulanishda xatolik yuz berdi."
-        await clean_send(message, f"❌ <b>{err}</b>\\nBirozdan so‘ng qayta urinib ko‘ring.", reply_markup=back_kb())
+        await clean_send(message, f"❌ <b>{err}</b>\nBirozdan so‘ng qayta urinib ko‘ring.", reply_markup=back_kb())
 
 async def main():
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
