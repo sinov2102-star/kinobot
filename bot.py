@@ -479,10 +479,12 @@ async def movie_detail(c: CallbackQuery, bot: Bot):
         if media:
             file_id = media[0]["telegram_file_id"]
             try:
-                sent_media = await bot.send_video(c.from_user.id, file_id)\n                await remember_sent(sent_media)
+                sent_media = await bot.send_video(c.from_user.id, file_id)
+                await remember_sent(sent_media)
             except Exception:
                 log.info("Could not send file as video; trying document")
-                sent_media = await bot.send_document(c.from_user.id, file_id)\n                await remember_sent(sent_media)
+                sent_media = await bot.send_document(c.from_user.id, file_id)
+                await remember_sent(sent_media)
         else:
             detail += "\n\n⚠️ Video fayli topilmadi."
         await edit_or_send(c.message, detail, reply_markup=kb)
