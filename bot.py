@@ -417,15 +417,8 @@ def movie_kb(mid):
     ])
 
 def catalog_caption(items):
-    parts = ["🎬 <b>Kino katalogi</b>", "Kerakli filmni nomi orqali tanlang:"]
-    for idx, movie in enumerate(items, 1):
-        title = escape(movie.get("title_uz") or movie.get("title_ru") or "Nomsiz")
-        year = f" ({movie['release_year']})" if movie.get("release_year") else ""
-        desc = (movie.get("synopsis_uz") or "Tavsif kiritilmagan.").strip()
-        if len(desc) > 180:
-            desc = desc[:177] + "..."
-        parts.append(f"\n<b>{idx}. {title}{year}</b>\n{escape(desc)}")
-    return "\n".join(parts)
+    # Telegram inline keyboards need a message to attach to; keep it to a single heading.
+    return "🎬 <b>Kino katalogi</b>\nKinoni tanlang:"
 
 def catalog_keyboard(items):
     rows = []
@@ -475,19 +468,34 @@ async def movie_detail(c: CallbackQuery, bot: Bot):
             [InlineKeyboardButton(text="⬅️ Katalog", callback_data="catalog"),
              InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")]
         ])
-        detail = f"🎬 <b>{title}{year}</b>\n⭐ Reyting: <b>{rating:.1f}/10</b> · {count} ta baho\n\n{desc}"
+        # One Telegram message: video/document with its title and synopsis as the caption.
+        caption_desc = desc.strip()
+        caption = f"🎬 <b>{title}{year}</b>\n\n📝 <b>Tavsif:</b> {caption_desc}"
+        if len(caption) > 1000:
+            caption = caption[:997] + "..."
         if media:
             file_id = media[0]["telegram_file_id"]
+            chat_id = c.message.chat.id
+            # Remove the catalogue screen and every bot message tracked in this process.
+            known_ids = set(BOT_MESSAGE_IDS.get(chat_id, []))
+            known_ids.add(c.message.message_id)
+            for mid in list(known_ids)[-50:]:
+                try:
+                    await bot.delete_message(chat_id, mid)
+                except Exception:
+                    pass
+            BOT_MESSAGE_IDS[chat_id] = []
             try:
-                sent_media = await bot.send_video(c.from_user.id, file_id)
-                await remember_sent(sent_media)
+                sent_media = await bot.send_video(chat_id, file_id, caption=caption,
+                                                  reply_markup=kb, parse_mode=ParseMode.HTML)
             except Exception:
                 log.info("Could not send file as video; trying document")
-                sent_media = await bot.send_document(c.from_user.id, file_id)
-                await remember_sent(sent_media)
+                sent_media = await bot.send_document(chat_id, file_id, caption=caption,
+                                                     reply_markup=kb, parse_mode=ParseMode.HTML)
+            await remember_sent(sent_media)
         else:
-            detail += "\n\n⚠️ Video fayli topilmadi."
-        await edit_or_send(c.message, detail, reply_markup=kb)
+            detail = f"{caption}\n\n⚠️ Video fayli topilmadi."
+            await edit_or_send(c.message, detail, reply_markup=kb)
     except Exception:
         log.exception("Movie detail/playback failed")
         await edit_or_send(c.message, "❌ Kino yoki video yuklanmadi.", reply_markup=back_kb())
