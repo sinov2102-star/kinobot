@@ -192,18 +192,27 @@ async def add_title_uz(message: Message, state: FSMContext):
 @dp.message(AddMovie.video, F.video)
 async def add_movie_video(message: Message, state: FSMContext):
     video = message.video
-    await state.update_data(
-        telegram_file_id=video.file_id,
-        telegram_file_unique_id=video.file_unique_id,
-        file_size_bytes=video.file_size,
-        mime_type=video.mime_type or "video/mp4"
-    )
+    await state.update_data(telegram_file_id=video.file_id, telegram_file_unique_id=video.file_unique_id,
+                            file_size_bytes=video.file_size, mime_type=video.mime_type or "video/mp4")
     await state.set_state(AddMovie.title_ru)
-    await message.answer("✅ <b>Video qabul qilindi!</b>\n\n3️⃣ Ruscha nomini yuboring. Agar alohida ruscha nomi bo‘lmasa, o‘zbekcha nomni takrorlang:", reply_markup=back_kb())
+    await message.answer("✅ <b>Video qabul qilindi!</b>\n\n3️⃣ Ruscha nomini yuboring.\n✖️ Bekor qilish: /cancel")
+
+@dp.message(AddMovie.video, F.document)
+async def add_movie_video_document(message: Message, state: FSMContext):
+    doc = message.document
+    name = (doc.file_name or "").lower()
+    mime = (doc.mime_type or "").lower()
+    video_exts = (".mp4", ".m4v", ".mov", ".mkv", ".avi", ".webm", ".mpeg", ".mpg", ".3gp", ".ts", ".m2ts", ".wmv", ".flv", ".ogv")
+    if not (mime.startswith("video/") or name.endswith(video_exts)):
+        return await message.answer("⚠️ Video formatdagi fayl yuboring.\n✖️ Bekor qilish: /cancel")
+    await state.update_data(telegram_file_id=doc.file_id, telegram_file_unique_id=doc.file_unique_id,
+                            file_size_bytes=doc.file_size, mime_type=f"document:{mime or 'application/octet-stream'}")
+    await state.set_state(AddMovie.title_ru)
+    await message.answer("✅ <b>Video fayl qabul qilindi!</b>\n\n3️⃣ Ruscha nomini yuboring.\n✖️ Bekor qilish: /cancel")
 
 @dp.message(AddMovie.video)
 async def add_movie_video_invalid(message: Message):
-    await message.answer("🎥 Iltimos, kinoni Telegram video sifatida yuboring. Hujjat ko‘rinishida yuborilgan fayl ham hozircha qabul qilinmaydi.")
+    await message.answer("🎥 Video yoki video formatdagi hujjat yuboring.\n✖️ Bekor qilish: /cancel")
 
 @dp.message(AddMovie.title_ru)
 async def add_title_ru(message: Message, state: FSMContext):
