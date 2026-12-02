@@ -497,7 +497,6 @@ async def admin_ad_delete(c: CallbackQuery):
             return await c.answer("Reklama topilmadi", show_alert=True)
         await api("DELETE", "ads", {"id": f"eq.{ad_id}"})
         await audit_admin(c.from_user.id, "ad_deleted", "ad", ad_id, {"title": rows[0].get("title")})
-        await c.answer("Reklama butunlay o‘chirildi")
         await admin_ads(c)
     except Exception:
         log.exception("Ad delete failed")
@@ -585,7 +584,6 @@ async def admin_sponsor_disable(c: CallbackQuery):
         await set_bot_setting("mandatory_channel", "")
         await set_bot_setting("mandatory_channel_url", "")
         await audit_admin(c.from_user.id, "mandatory_channel_disabled", "channel", None, {})
-        await c.answer("Majburiy obuna o‘chirildi")
         await admin_sponsor(c)
     except Exception:
         log.exception("Mandatory channel disable failed")
@@ -596,13 +594,19 @@ class MandatoryChannelMiddleware(BaseMiddleware):
         user = getattr(event, "from_user", None)
         if not user or getattr(event, "chat", None) and event.chat.type != "private":
             return await handler(event, data)
+        if isinstance(event, CallbackQuery) and event.data == "mandatory:check":
+            return await handler(event, data)
         if await is_admin_user(user.id):
             return await handler(event, data)
         try:
             channel = await get_bot_setting("mandatory_channel", "")
             channel_url = await get_bot_setting("mandatory_channel_url", "")
-            if not channel:
-                return await handler(event, data)
+        except Exception:
+            log.exception("Mandatory channel settings unavailable; allowing update")
+            return await handler(event, data)
+        if not channel:
+            return await handler(event, data)
+        try:
             member = await data["bot"].get_chat_member(channel, user.id)
             if member.status in ("creator", "administrator", "member") or (member.status == "restricted" and getattr(member, "is_member", False)):
                 return await handler(event, data)
