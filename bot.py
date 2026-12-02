@@ -18,6 +18,8 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 log = logging.getLogger("kinobot")
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 ADMIN_IDS = {int(x.strip()) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()}
@@ -70,6 +72,9 @@ class AddMovie(StatesGroup):
 
 class RemoveMovie(StatesGroup):
     search = State()
+
+class AiRecommendation(StatesGroup):
+    preference = State()
 
 def back_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -738,10 +743,119 @@ async def successful_payment(message: Message):
         log.exception("Successful Stars payment processing failed")
         await message.answer("⚠️ To‘lov qabul qilindi, lekin obunani faollashtirishda muammo yuz berdi. Admin bilan bog‘laning.")
 
+async def get_premium_status(user_id):
+    now = datetime.now(timezone.utc).isoformat()
+    rows = await api("GET", "subscriptions", {
+        "user_id": f"eq.{user_id}", "status": "eq.active",
+        "ends_at": f"gt.{now}", "select": "id", "limit": "1"
+    })
+    return bool(rows)
+
+async def use_ai_quota(user_id, premium):
+    today = datetime.now(timezone.utc).date().isoformat()
+    rows = await api("GET", "ai_usage", {
+        "user_id": f"eq.{user_id}", "usage_date": f"eq.{today}",
+        "select": "id,request_count", "limit": "1"
+    })
+    used = int(rows[0]["request_count"]) if rows else 0
+    if not premium and used >= 3:
+        return False, used
+    if rows:
+        await api("PATCH", "ai_usage", {"id": f"eq.{rows[0]['id']}"},
+                  {"request_count": used + 1})
+    else:
+        await api("POST", "ai_usage", payload={
+            "user_id": user_id, "usage_date": today, "request_count": 1
+        })
+    return True, used + 1
+
+async def ask_gemini(preference, movies):
+    if not GEMINI_API_KEY:
+        raise RuntimeError("FadeHost Environment Variables bo‘limida GEMINI_API_KEY kiritilmagan.")
+    catalogue = []
+    for movie in movies:
+        catalogue.append({
+            "title": movie.get("title_uz") or movie.get("title_ru") or "Nomsiz",
+            "year": movie.get("release_year"),
+            "type": movie.get("content_type"),
+            "description": (movie.get("synopsis_uz") or "")[:450]
+        })
+    prompt = (
+        "Sen KinoBot ichidagi kino tavsiya AI yordamchisisan. Faqat berilgan katalogdagi "
+        "kinolarni tavsiya qil; katalogda yo‘q nomlarni o‘ylab topma. O‘zbek tilida javob ber. "
+        "Foydalanuvchi didi: " + preference[:500] +
+        "\\nKatalog: " + __import__("json").dumps(catalogue, ensure_ascii=False) +
+        "\\nEng mos 3 ta filmni tanla. Har biri uchun nomi va nima uchun mosligini 1-2 gapda yoz. "
+        "Agar mos film bo‘lmasa, katalogda mos variant topilmaganini ayt."
+    )
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+    async with httpx.AsyncClient(timeout=35) as client:
+        response = await client.post(url, params={"key": GEMINI_API_KEY},
+            json={"contents": [{"parts": [{"text": prompt}]}],
+                  "generationConfig": {"temperature": 0.35, "maxOutputTokens": 700}})
+        response.raise_for_status()
+        data = response.json()
+    return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+
 @dp.callback_query(F.data == "ai")
-async def ai(c: CallbackQuery):
+async def ai(c: CallbackQuery, state: FSMContext):
     await c.answer()
-    await edit_or_send(c.message, "🤖 AI tavsiyasi hozircha ulanmagan. Gemini API kaliti va katalogga asoslangan tavsiya algoritmi keyingi bosqichda ulanadi.", reply_markup=back_kb())
+    await state.clear()
+    try:
+        movies = await published_movies(50)
+        if not movies:
+            return await edit_or_send(c.message, "🎬 Hozircha katalogda tavsiya qilish uchun kino yo‘q.", reply_markup=back_kb())
+        if not GEMINI_API_KEY:
+            return await edit_or_send(c.message,
+                "🤖 <b>AI tavsiyasi sozlanishi kerak</b>\\n\\nFadeHost → Environment Variables bo‘limiga <code>GEMINI_API_KEY</code> qo‘shing. Gemini API kalitini Google AI Studio’dan olasiz.",
+                reply_markup=back_kb())
+        await state.set_state(AiRecommendation.preference)
+        await clean_send(c.message,
+            "🤖 <b>AI kino tavsiyasi</b>\\n\\nQanday kino ko‘rishni xohlaysiz? Masalan: <i>jangari, kulgili, sirli detektiv, qisqa anime yoki oilaviy film</i>.\\n\\nDid va kayfiyatingizni yozing:",
+            reply_markup=back_kb())
+    except Exception:
+        log.exception("AI recommendation initialization failed")
+        await edit_or_send(c.message, "❌ AI tavsiyasini boshlashda xatolik yuz berdi.", reply_markup=back_kb())
+
+@dp.message(AiRecommendation.preference)
+async def ai_preference(message: Message, state: FSMContext):
+    preference = (message.text or "").strip()
+    if not preference:
+        return await clean_send(message, "✍️ Iltimos, qanday kino yoqishini matn bilan yozing.")
+    if len(preference) > 500:
+        return await clean_send(message, "⚠️ So‘rovingiz juda uzun. 500 belgigacha qisqartiring.")
+    try:
+        user = await ensure_user(message.from_user)
+        premium = await get_premium_status(user["id"])
+        allowed, used = await use_ai_quota(user["id"], premium)
+        if not allowed:
+            await state.clear()
+            return await clean_send(message,
+                "⛔ <b>Bugungi bepul AI tavsiya limitingiz tugadi.</b>\\nFree tarifda kuniga 3 ta tavsiya mavjud. Premium bilan cheksiz foydalanishingiz mumkin.",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="💎 Premium", callback_data="premium")],
+                    [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")]
+                ]))
+        movies = await published_movies(50)
+        if not movies:
+            await state.clear()
+            return await clean_send(message, "🎬 Katalogda hozircha kino yo‘q.", reply_markup=back_kb())
+        answer = await ask_gemini(preference, movies)
+        await state.clear()
+        safe_answer = escape(answer[:3500])
+        quota_note = "Cheksiz AI tavsiyasi" if premium else f"Bugun {used}/3 ta bepul tavsiya ishlatildi"
+        await clean_send(message,
+            f"🤖 <b>Siz uchun AI tavsiyalari</b>\\n\\n{safe_answer}\\n\\n<code>{quota_note}</code>",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔄 Yana tavsiya", callback_data="ai")],
+                [InlineKeyboardButton(text="🎬 Katalog", callback_data="catalog"),
+                 InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")]
+            ]))
+    except Exception as e:
+        log.exception("AI recommendation failed")
+        await state.clear()
+        err = "GEMINI_API_KEY sozlanmagan." if "GEMINI_API_KEY" in str(e) else "AI xizmatiga ulanishda xatolik yuz berdi."
+        await clean_send(message, f"❌ <b>{err}</b>\\nBirozdan so‘ng qayta urinib ko‘ring.", reply_markup=back_kb())
 
 async def main():
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
