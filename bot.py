@@ -404,7 +404,7 @@ async def text_router(message: Message, state: FSMContext):
             items = await published_movies(50, message.text.strip())
             if not items:
                 return await message.answer("🔎 Hech narsa topilmadi.", reply_markup=back_kb())
-            await message.answer("🔎 <b>Qidiruv natijalari</b>\nKinoni tanlang:", reply_markup=catalog_keyboard(items))
+            await clean_send(message, catalog_caption(items), reply_markup=catalog_keyboard(items))
         except Exception:
             log.exception("Movie search failed")
             await message.answer("❌ Qidiruvda xatolik yuz berdi.", reply_markup=back_kb())
@@ -442,7 +442,7 @@ async def catalog(c: CallbackQuery):
         items = await published_movies(50)
         if not items:
             return await edit_or_send(c.message, "🎬 <b>Katalog hozircha bo‘sh.</b>", reply_markup=back_kb())
-        await c.message.edit_text("🎬 <b>Kino katalogi</b>\n\nKerakli kinoni tanlang:", reply_markup=catalog_keyboard(items))
+        await edit_or_send(c.message, catalog_caption(items), reply_markup=catalog_keyboard(items))
     except Exception:
         log.exception("Catalog load failed")
         await edit_or_send(c.message, "❌ Katalogni yuklashda xatolik.", reply_markup=back_kb())
@@ -458,7 +458,7 @@ async def movie_detail(c: CallbackQuery, bot: Bot):
             "limit": "1"
         })
         if not movies:
-            return await c.message.edit_text("🔎 Kino topilmadi.", reply_markup=back_kb())
+            return await edit_or_send(c.message, "🔎 Kino topilmadi.", reply_markup=back_kb())
         movie = movies[0]
         media = await api("GET", "media_files", {
             "movie_id": f"eq.{movie_id}", "media_kind": "eq.video",
@@ -479,10 +479,10 @@ async def movie_detail(c: CallbackQuery, bot: Bot):
         if media:
             file_id = media[0]["telegram_file_id"]
             try:
-                await bot.send_video(c.from_user.id, file_id)
+                sent_media = await bot.send_video(c.from_user.id, file_id)\n                await remember_sent(sent_media)
             except Exception:
                 log.info("Could not send file as video; trying document")
-                await bot.send_document(c.from_user.id, file_id)
+                sent_media = await bot.send_document(c.from_user.id, file_id)\n                await remember_sent(sent_media)
         else:
             detail += "\n\n⚠️ Video fayli topilmadi."
         await edit_or_send(c.message, detail, reply_markup=kb)
@@ -496,7 +496,7 @@ async def open_rating(c: CallbackQuery):
     movie_id = c.data.split(":", 1)[1]
     rows = [[InlineKeyboardButton(text=f"{n} ⭐", callback_data=f"rate:{movie_id}:{n}") for n in range(1, 6)]]
     rows.append([InlineKeyboardButton(text="⬅️ Kinoga qaytish", callback_data=f"movie:{movie_id}")])
-    await c.message.edit_text("⭐ <b>Kinoga 1 dan 5 gacha baho bering:</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+    await edit_or_send(c.message, "⭐ <b>Kinoga 1 dan 5 gacha baho bering:</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
 @dp.callback_query(F.data.startswith("rate:"))
 async def save_rating(c: CallbackQuery):
@@ -525,7 +525,7 @@ async def save_rating(c: CallbackQuery):
             "average_rating": round(avg, 2), "ratings_count": len(reviews)
         })
         await c.answer("Bahoyingiz saqlandi ⭐")
-        await c.message.edit_text("⭐ <b>Reytingingiz saqlandi!</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+        await edit_or_send(c.message, "⭐ <b>Reytingingiz saqlandi!</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🎬 Kino sahifasi", callback_data=f"movie:{movie_id}")],
             [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")]
         ]))
@@ -557,7 +557,7 @@ async def show_saved(c, table, title):
         await c.answer()
         if not items:
             return await c.message.edit_text(f"📂 {title} ro‘yxati hozircha bo‘sh.", reply_markup=back_kb())
-        await c.message.edit_text(catalog_caption(items), reply_markup=catalog_keyboard(items))
+        await edit_or_send(c.message, catalog_caption(items), reply_markup=catalog_keyboard(items))
     except Exception:
         log.exception("Saved list load failed")
         await c.message.edit_text("❌ Ro‘yxatni yuklashda xatolik.", reply_markup=back_kb())
@@ -579,7 +579,7 @@ async def top10(c: CallbackQuery):
         })
         if not items:
             return await c.message.edit_text("🏆 TOP-10 hozircha bo‘sh.", reply_markup=back_kb())
-        await c.message.edit_text("🏆 <b>TOP-10 kinolar</b>\nTanlash uchun nomini bosing:", reply_markup=catalog_keyboard(items))
+        await edit_or_send(c.message, catalog_caption(items), reply_markup=catalog_keyboard(items))
     except Exception:
         log.exception("TOP10 load failed")
         await c.message.edit_text("❌ TOP-10 yuklanmadi.", reply_markup=back_kb())
@@ -601,7 +601,7 @@ async def profile(c: CallbackQuery):
         )
     except Exception:
         log.exception("Profile load failed")
-        await c.message.edit_text("❌ Profilni yuklashda xatolik yuz berdi.", reply_markup=back_kb())
+        await edit_or_send(c.message, "❌ Profilni yuklashda xatolik yuz berdi.", reply_markup=back_kb())
 
 PREMIUM_PRICE_UZS = 19990
 PREMIUM_PRICE_STARS = 199
@@ -724,7 +724,7 @@ async def successful_payment(message: Message):
 @dp.callback_query(F.data == "ai")
 async def ai(c: CallbackQuery):
     await c.answer()
-    await c.message.edit_text("🤖 AI tavsiyasi hozircha ulanmagan. Gemini API kaliti va katalogga asoslangan tavsiya algoritmi keyingi bosqichda ulanadi.", reply_markup=back_kb())
+    await edit_or_send(c.message, "🤖 AI tavsiyasi hozircha ulanmagan. Gemini API kaliti va katalogga asoslangan tavsiya algoritmi keyingi bosqichda ulanadi.", reply_markup=back_kb())
 
 async def main():
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
