@@ -293,8 +293,25 @@ async def profile(c: CallbackQuery):
     await c.answer()
     try:
         u = await ensure_user(c.from_user)
-        await c.message.answer(f"👤 <b>Profil</b>\nID: <code>{u['telegram_id']}</code>\nTil: O‘zbekcha\nObuna: Free")
-    except Exception as e: await c.message.answer(f"Profilni yuklash xatosi: {escape(str(e))}")
+        active = await api("GET", "subscriptions", {
+            "user_id": f"eq.{u['id']}",
+            "status": "eq.active",
+            "ends_at": f"gt.{datetime.now(timezone.utc).isoformat()}",
+            "select": "ends_at",
+            "order": "ends_at.desc",
+            "limit": "1"
+        })
+        if active:
+            await api("PATCH", "users", {"id": f"eq.{u['id']}"}, {"is_premium": True})
+            sub_text = f"💎 Premium — {active[0]['ends_at'][:10]} gacha"
+        else:
+            await api("PATCH", "users", {"id": f"eq.{u['id']}"}, {"is_premium": False})
+            sub_text = "🆓 Free"
+        await c.message.answer(
+            f"👤 <b>Profil</b>\n🆔 ID: <code>{u['telegram_id']}</code>\n🌐 Til: O‘zbekcha\n🎟 Obuna: {sub_text}"
+        )
+    except Exception as e:
+        await c.message.answer(f"Profilni yuklash xatosi: {escape(str(e))}")
 
 PREMIUM_PRICE_UZS = 19990
 PREMIUM_PRICE_STARS = 199
