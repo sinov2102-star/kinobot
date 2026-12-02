@@ -449,6 +449,12 @@ async def movie_detail(c: CallbackQuery, bot: Bot):
                 await bot.send_document(c.from_user.id, file_id)
             await c.message.edit_text(detail, reply_markup=kb)
         else:
+            await c.message.edit_text(detail + "\n\n⚠️ Video fayli topilmadi.", reply_markup=kb)
+    except Exception:
+                log.info("Video file_id cannot be resent as video; fallback to document")
+                await bot.send_document(c.from_user.id, file_id)
+            await c.message.edit_text(detail, reply_markup=kb)
+        else:
                 await bot.send_video(c.from_user.id, file_id, caption=detail, reply_markup=kb)
             await c.message.edit_text(f"▶️ <b>{title}</b>\nVideo yuborildi.", reply_markup=back_kb())
         else:
