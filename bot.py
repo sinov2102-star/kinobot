@@ -247,8 +247,7 @@ async def add_type(c: CallbackQuery, state: FSMContext):
          InlineKeyboardButton(text="2022", callback_data="addyear:2022"),
          InlineKeyboardButton(text="2021", callback_data="addyear:2021")],
         [InlineKeyboardButton(text="✍️ Boshqa yil", callback_data="addyear:custom"),
-         InlineKeyboardButton(text="❔ Noma’lum", callback_data="addyear:0")],
-        [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")]
+         InlineKeyboardButton(text="❔ Noma’lum", callback_data="addyear:0")]
     ])
     await c.answer("Tur tanlandi")
     await c.message.answer(f"✅ Tanlandi: {labels[val]}\n\n5️⃣ <b>Chiqqan yilini tanlang:</b>\n✖️ Bekor qilish: /cancel", reply_markup=kb)
@@ -443,10 +442,13 @@ async def movie_detail(c: CallbackQuery, bot: Bot):
         detail = f"🎬 <b>{title}{year}</b>\n⭐ Reyting: <b>{rating:.1f}/10</b> · {count} ta baho\n\n{desc}"
         if media:
             file_id = media[0]["telegram_file_id"]
-            mime = media[0].get("mime_type") or ""
-            if mime.startswith("document:"):
-                await bot.send_document(c.from_user.id, file_id, caption=detail, reply_markup=kb)
-            else:
+            try:
+                await bot.send_video(c.from_user.id, file_id)
+            except Exception:
+                log.info("Video file_id cannot be resent as video; fallback to document")
+                await bot.send_document(c.from_user.id, file_id)
+            await c.message.edit_text(detail, reply_markup=kb)
+        else:
                 await bot.send_video(c.from_user.id, file_id, caption=detail, reply_markup=kb)
             await c.message.edit_text(f"▶️ <b>{title}</b>\nVideo yuborildi.", reply_markup=back_kb())
         else:
