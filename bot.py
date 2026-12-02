@@ -124,7 +124,7 @@ async def back_to_menu(c: CallbackQuery, state: FSMContext):
 
 @dp.callback_query(F.data == "add:cancel")
 async def cancel_add_flow(c: CallbackQuery, state: FSMContext):
-    if c.from_user.id not in ADMIN_IDS:
+    if not await is_admin_user(c.from_user.id):
         return await c.answer("Ruxsat yo‘q", show_alert=True)
     await state.clear()
     await c.answer("Bekor qilindi")
@@ -132,8 +132,8 @@ async def cancel_add_flow(c: CallbackQuery, state: FSMContext):
 
 @dp.message(Command("cancel"))
 async def cancel_command(message: Message, state: FSMContext):
-    if message.from_user.id not in ADMIN_IDS:
-        return await message.answer("⛔ Bu buyruq faqat admin uchun.")
+    if not await is_admin_user(message.from_user.id):
+        return await clean_send(message, "⛔ Bu buyruq faqat admin uchun.")
     await state.clear()
     await message.answer("✖️ <b>Joriy amal bekor qilindi.</b>\n/admin — boshqaruv paneli")
 
@@ -250,10 +250,10 @@ async def admin(message: Message):
     if not await is_admin_user(message.from_user.id):
         return await clean_send(message, "⛔ Sizda admin huquqi yo‘q.")
     await clean_send(message,
-        "🛠 <b>KinoBot — Boshqaruv paneli</b>\\n\\n"
-        "📊 Statistika — foydalanuvchi, kino va obunalar holati.\\n"
-        "🗂 Kategoriyalar — katalog bo‘limlarini boshqarish.\\n"
-        "📢 Reklamalar — reklama yaratish va faollashtirish.\\n"
+        "🛠 <b>KinoBot — Boshqaruv paneli</b>\n\n"
+        "📊 Statistika — foydalanuvchi, kino va obunalar holati.\n"
+        "🗂 Kategoriyalar — katalog bo‘limlarini boshqarish.\n"
+        "📢 Reklamalar — reklama yaratish va faollashtirish.\n"
         "👥 Adminlar — admin qo‘shish va o‘chirish (faqat asosiy egalar).",
         reply_markup=admin_menu_kb())
 
@@ -270,11 +270,11 @@ async def admin_stats(c: CallbackQuery):
         published = sum(1 for x in movies if x.get("status") == "published")
         archived = sum(1 for x in movies if x.get("status") == "archived")
         await edit_or_send(c.message,
-            "📊 <b>KinoBot statistikasi</b>\\n\\n"
-            f"👤 Foydalanuvchilar: <b>{len(users)}</b>\\n"
-            f"🎬 Nashrdagi kinolar: <b>{published}</b>\\n"
-            f"🗄 Arxivdagi kinolar: <b>{archived}</b>\\n"
-            f"💎 Faol Premium obunalar: <b>{len(active_subs)}</b>\\n"
+            "📊 <b>KinoBot statistikasi</b>\n\n"
+            f"👤 Foydalanuvchilar: <b>{len(users)}</b>\n"
+            f"🎬 Nashrdagi kinolar: <b>{published}</b>\n"
+            f"🗄 Arxivdagi kinolar: <b>{archived}</b>\n"
+            f"💎 Faol Premium obunalar: <b>{len(active_subs)}</b>\n"
             f"📚 Jami obuna yozuvlari: <b>{len(subs)}</b>",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="🔄 Yangilash", callback_data="admin:stats")],
@@ -289,7 +289,7 @@ async def admin_home(c: CallbackQuery):
     if not await is_admin_user(c.from_user.id):
         return await c.answer("Ruxsat yo‘q", show_alert=True)
     await c.answer()
-    await edit_or_send(c.message, "🛠 <b>KinoBot — Boshqaruv paneli</b>\\nKerakli bo‘limni tanlang:", admin_menu_kb())
+    await edit_or_send(c.message, "🛠 <b>KinoBot — Boshqaruv paneli</b>\nKerakli bo‘limni tanlang:", admin_menu_kb())
 
 @dp.callback_query(F.data == "admin:categories")
 async def admin_categories(c: CallbackQuery):
@@ -305,7 +305,7 @@ async def admin_categories(c: CallbackQuery):
             text_lines.append(f"{status} {escape(row['name_uz'])} / {escape(row['name_ru'])}")
             buttons.append([InlineKeyboardButton(text=("⏸ " if row.get("is_active") else "▶️ ") + row["name_uz"][:38], callback_data=f"admin:category:toggle:{row['id']}")])
         buttons.append([InlineKeyboardButton(text="⬅️ Admin panel", callback_data="admin:home")])
-        await edit_or_send(c.message, "\\n".join(text_lines), InlineKeyboardMarkup(inline_keyboard=buttons))
+        await edit_or_send(c.message, "\n".join(text_lines), InlineKeyboardMarkup(inline_keyboard=buttons))
     except Exception:
         log.exception("Category management failed")
         await edit_or_send(c.message, "❌ Kategoriyalarni yuklab bo‘lmadi.", reply_markup=back_kb())
@@ -317,7 +317,7 @@ async def admin_category_add(c: CallbackQuery, state: FSMContext):
     await c.answer()
     await state.clear()
     await state.set_state(AdminCategoryFlow.name_uz)
-    await clean_send(c.message, "🗂 <b>Yangi kategoriya</b>\\n1/3 — O‘zbekcha nomini yuboring.")
+    await clean_send(c.message, "🗂 <b>Yangi kategoriya</b>\n1/3 — O‘zbekcha nomini yuboring.")
 
 @dp.message(AdminCategoryFlow.name_uz)
 async def admin_category_uz(message: Message, state: FSMContext):
@@ -373,7 +373,6 @@ async def admin_category_toggle(c: CallbackQuery):
             return await c.answer("Kategoriya topilmadi", show_alert=True)
         await api("PATCH", "categories", {"id":f"eq.{category_id}"}, {"is_active":not rows[0]["is_active"]})
         await audit_admin(c.from_user.id, "category_toggled", "category", category_id, {})
-        await c.answer("Holat yangilandi")
         await admin_categories(c)
     except Exception:
         log.exception("Category toggle failed")
@@ -393,7 +392,7 @@ async def admin_ads(c: CallbackQuery):
             lines.append(f"{state_icon} <b>{escape(ad['title'])}</b> · {ad.get('placement','main_menu')} · 👁 {ad.get('impressions',0)} / 🔗 {ad.get('clicks',0)}")
             buttons.append([InlineKeyboardButton(text=("⏸ " if ad.get("is_active") else "▶️ ") + ad["title"][:35], callback_data=f"admin:ad:toggle:{ad['id']}")])
         buttons.append([InlineKeyboardButton(text="⬅️ Admin panel", callback_data="admin:home")])
-        await edit_or_send(c.message, "\\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons))
+        await edit_or_send(c.message, "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons))
     except Exception:
         log.exception("Ads management failed")
         await edit_or_send(c.message, "❌ Reklamalarni yuklab bo‘lmadi.", reply_markup=back_kb())
@@ -405,7 +404,7 @@ async def admin_ad_add(c: CallbackQuery, state: FSMContext):
     await c.answer()
     await state.clear()
     await state.set_state(AdminAdFlow.title)
-    await clean_send(c.message, "📢 <b>Yangi reklama</b>\\n1/3 — Reklama sarlavhasini yuboring.")
+    await clean_send(c.message, "📢 <b>Yangi reklama</b>\n1/3 — Reklama sarlavhasini yuboring.")
 
 @dp.message(AdminAdFlow.title)
 async def admin_ad_title(message: Message, state: FSMContext):
@@ -463,7 +462,6 @@ async def admin_ad_toggle(c: CallbackQuery):
             return await c.answer("Reklama topilmadi", show_alert=True)
         await api("PATCH", "ads", {"id":f"eq.{ad_id}"}, {"is_active":not rows[0]["is_active"]})
         await audit_admin(c.from_user.id, "ad_toggled", "ad", ad_id, {})
-        await c.answer("Holat yangilandi")
         await admin_ads(c)
     except Exception:
         log.exception("Ad toggle failed")
@@ -488,7 +486,7 @@ async def admin_admins(c: CallbackQuery):
             if row["is_active"]:
                 buttons.append([InlineKeyboardButton(text=f"⛔ O‘chirish: {u['telegram_id']}", callback_data=f"admin:admins:disable:{row['id']}")])
         buttons.append([InlineKeyboardButton(text="⬅️ Admin panel", callback_data="admin:home")])
-        await edit_or_send(c.message, "\\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons))
+        await edit_or_send(c.message, "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons))
     except Exception:
         log.exception("Admin list failed")
         await edit_or_send(c.message, "❌ Adminlar ro‘yxatini yuklab bo‘lmadi.", reply_markup=back_kb())
@@ -500,7 +498,7 @@ async def admin_admin_add(c: CallbackQuery, state: FSMContext):
     await c.answer()
     await state.clear()
     await state.set_state(AdminAddFlow.telegram_id)
-    await clean_send(c.message, "👥 <b>Admin qo‘shish</b>\\nYangi adminning Telegram ID raqamini yuboring.")
+    await clean_send(c.message, "👥 <b>Admin qo‘shish</b>\nYangi adminning Telegram ID raqamini yuboring.")
 
 @dp.message(AdminAddFlow.telegram_id)
 async def admin_admin_add_id(message: Message, state: FSMContext):
@@ -544,7 +542,6 @@ async def admin_admin_disable(c: CallbackQuery):
     try:
         await api("PATCH", "admins", {"id":f"eq.{admin_row_id}"}, {"is_active":False})
         await audit_admin(c.from_user.id, "admin_disabled", "admin", admin_row_id, {})
-        await c.answer("Admin huquqi bekor qilindi")
         await admin_admins(c)
     except Exception:
         log.exception("Admin disable failed")
@@ -556,7 +553,7 @@ async def admin_add_button(c: CallbackQuery, state: FSMContext):
     await begin_add_movie(c.message, state, c.from_user.id)
 
 async def begin_add_movie(message: Message, state: FSMContext, user_id: int):
-    if user_id not in ADMIN_IDS:
+    if not await is_admin_user(user_id):
         return await clean_send(message,"⛔ Ruxsat yo‘q.")
     await state.clear()
     await state.set_state(AddMovie.title_uz)
@@ -698,7 +695,7 @@ async def add_desc(message: Message, state: FSMContext):
 
 @dp.message(Command("removemovie"))
 async def remove_movie_start(message: Message, state: FSMContext):
-    if message.from_user.id not in ADMIN_IDS:
+    if not await is_admin_user(message.from_user.id):
         return await clean_send(message,"⛔ Sizda admin huquqi yo‘q.")
     await state.clear()
     await state.set_state(RemoveMovie.search)
@@ -706,7 +703,7 @@ async def remove_movie_start(message: Message, state: FSMContext):
 
 @dp.callback_query(F.data == "admin:remove")
 async def admin_remove_button(c: CallbackQuery, state: FSMContext):
-    if c.from_user.id not in ADMIN_IDS:
+    if not await is_admin_user(c.from_user.id):
         return await c.answer("Ruxsat yo‘q", show_alert=True)
     await c.answer()
     await state.clear()
@@ -715,7 +712,7 @@ async def admin_remove_button(c: CallbackQuery, state: FSMContext):
 
 @dp.message(RemoveMovie.search)
 async def remove_movie_search(message: Message, state: FSMContext):
-    if message.from_user.id not in ADMIN_IDS:
+    if not await is_admin_user(message.from_user.id):
         await state.clear()
         return await clean_send(message,"⛔ Ruxsat yo‘q.")
     if not message.text or not message.text.strip():
@@ -736,7 +733,7 @@ async def remove_movie_search(message: Message, state: FSMContext):
 
 @dp.callback_query(F.data.startswith("remove:"))
 async def remove_movie_confirm(c: CallbackQuery):
-    if c.from_user.id not in ADMIN_IDS:
+    if not await is_admin_user(c.from_user.id):
         return await c.answer("Ruxsat yo‘q", show_alert=True)
     movie_id = c.data.split(":",1)[1]
     try:
