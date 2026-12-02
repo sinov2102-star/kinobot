@@ -28,15 +28,19 @@ BOT_MESSAGE_IDS = {}
 
 async def clean_send(message: Message, text: str, reply_markup=None, **kwargs):
     chat_id = message.chat.id
-    old_ids = BOT_MESSAGE_IDS.get(chat_id, [])
-    for mid in old_ids[-40:]:
+    # Include the current message when it belongs to the bot (e.g. a video
+    # with buttons). User messages must never be deleted by this helper.
+    old_ids = list(BOT_MESSAGE_IDS.get(chat_id, []))
+    if message.from_user and message.from_user.is_bot:
+        old_ids.append(message.message_id)
+    for mid in dict.fromkeys(old_ids):
         try:
             await message.bot.delete_message(chat_id, mid)
         except Exception:
             pass
     BOT_MESSAGE_IDS[chat_id] = []
     sent = await message.answer(text, reply_markup=reply_markup, **kwargs)
-    BOT_MESSAGE_IDS.setdefault(chat_id, []).append(sent.message_id)
+    BOT_MESSAGE_IDS[chat_id] = [sent.message_id]
     return sent
 
 async def remember_sent(message: Message):
@@ -96,7 +100,9 @@ def add_back(kb):
 async def back_to_menu(c: CallbackQuery, state: FSMContext):
     await state.clear()
     await c.answer("Bosh menyu")
-    await edit_or_send(c.message, "🎬 <b>KinoBot</b>\nKerakli bo‘limni tanlang:", MENU)
+    # Always rebuild the home screen after deleting all bot messages we know
+    # about, including the message whose button was pressed.
+    await clean_send(c.message, "🎬 <b>KinoBot</b>\nKerakli bo‘limni tanlang:", MENU)
 
 @dp.callback_query(F.data == "add:cancel")
 async def cancel_add_flow(c: CallbackQuery, state: FSMContext):
