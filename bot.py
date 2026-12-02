@@ -555,16 +555,17 @@ async def profile(c: CallbackQuery):
             "limit": "1"
         })
         if active:
-            await api("PATCH", "users", {"id": f"eq.{u['id']}"}, {"is_premium": True})
+            await api("PATCH", "users", {"id": f"eq.{u['id']}"}, {})
             sub_text = f"💎 Premium — {active[0]['ends_at'][:10]} gacha"
         else:
-            await api("PATCH", "users", {"id": f"eq.{u['id']}"}, {"is_premium": False})
+            await api("PATCH", "users", {"id": f"eq.{u['id']}"}, {})
             sub_text = "🆓 Free"
         await c.message.answer(
             f"👤 <b>Profil</b>\n🆔 ID: <code>{u['telegram_id']}</code>\n🌐 Til: O‘zbekcha\n🎟 Obuna: {sub_text}"
         )
-    except Exception as e:
-        await c.message.answer(f"Profilni yuklash xatosi: {escape(str(e))}")
+    except Exception:
+        log.exception("Profile load failed")
+        await c.message.answer("❌ Profilni yuklashda xatolik yuz berdi.", reply_markup=back_kb())
 
 PREMIUM_PRICE_UZS = 19990
 PREMIUM_PRICE_STARS = 199
@@ -679,7 +680,7 @@ async def successful_payment(message: Message):
         })
         await api("PATCH", "payments", {"provider":"eq.telegram_stars", "provider_payment_id":f"eq.{provider_id}"},
                   {"subscription_id": subscription[0]["id"]})
-        await api("PATCH", "users", {"id":f"eq.{user['id']}"}, {"is_premium": True})
+        await api("PATCH", "users", {"id":f"eq.{user['id']}"}, {})
         await message.answer("🎉 <b>To‘lov muvaffaqiyatli!</b>\n💎 KinoBot Premium 30 kun faollashtirildi. Yoqimli tomosha!")
     except Exception:
         log.exception("Successful Stars payment processing failed")
