@@ -333,6 +333,9 @@ async def admin_category_uz(message: Message, state: FSMContext):
 
 @dp.message(AdminCategoryFlow.name_ru)
 async def admin_category_ru(message: Message, state: FSMContext):
+    if not await is_admin_user(message.from_user.id):
+        await state.clear()
+        return await clean_send(message, "⛔ Ruxsat yo‘q.")
     value = (message.text or "").strip()
     if not value:
         return await clean_send(message, "Ruscha kategoriya nomini yuboring.")
@@ -342,6 +345,9 @@ async def admin_category_ru(message: Message, state: FSMContext):
 
 @dp.message(AdminCategoryFlow.slug)
 async def admin_category_slug(message: Message, state: FSMContext):
+    if not await is_admin_user(message.from_user.id):
+        await state.clear()
+        return await clean_send(message, "⛔ Ruxsat yo‘q.")
     slug = (message.text or "").strip().lower()
     if not slug or any(ch not in "abcdefghijklmnopqrstuvwxyz0123456789-" for ch in slug):
         return await clean_send(message, "Slug faqat lotin harflari, raqam va tire (-) dan iborat bo‘lsin.")
@@ -420,6 +426,9 @@ async def admin_ad_title(message: Message, state: FSMContext):
 
 @dp.message(AdminAdFlow.content)
 async def admin_ad_content(message: Message, state: FSMContext):
+    if not await is_admin_user(message.from_user.id):
+        await state.clear()
+        return await clean_send(message, "⛔ Ruxsat yo‘q.")
     content = (message.text or "").strip()
     if not content:
         return await clean_send(message, "Reklama matnini yuboring.")
@@ -429,6 +438,9 @@ async def admin_ad_content(message: Message, state: FSMContext):
 
 @dp.message(AdminAdFlow.target_url)
 async def admin_ad_url(message: Message, state: FSMContext):
+    if not await is_admin_user(message.from_user.id):
+        await state.clear()
+        return await clean_send(message, "⛔ Ruxsat yo‘q.")
     url = (message.text or "").strip()
     if url == "-":
         url = None
