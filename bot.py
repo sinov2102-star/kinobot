@@ -5,6 +5,8 @@ from html import escape
 
 import httpx
 from aiogram import Bot, Dispatcher, F
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -257,7 +259,7 @@ async def ai(c: CallbackQuery):
     await c.message.answer("🤖 AI tavsiyasi hozircha ulanmagan. Gemini API kaliti va katalogga asoslangan tavsiya algoritmi keyingi bosqichda ulanadi.")
 
 async def main():
-    bot = Bot(BOT_TOKEN)
+    bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     try:
         me = await bot.get_me()
         log.info("KinoBot started: @%s", me.username)
