@@ -382,14 +382,111 @@ def movie_kb(mid):
         [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")]
     ])
 
+def catalog_keyboard(items):
+    rows = []
+    for movie in items:
+        title = (movie.get("title_uz") or movie.get("title_ru") or "Nomsiz")[:48]
+        rows.append([InlineKeyboardButton(text=f"🎬 {title}", callback_data=f"movie:{movie['id']}")])
+    rows.append([InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
 @dp.callback_query(F.data == "catalog")
 async def catalog(c: CallbackQuery):
     await c.answer()
     try:
-        items = await published_movies(10)
-        if not items: return await c.message.answer("🎬 Katalog hozircha bo‘sh.", reply_markup=back_kb())
-        for m in items: await c.message.answer(movie_text(m), parse_mode="HTML", reply_markup=movie_kb(m["id"]))
-    except Exception as e: await c.message.answer(f"Baza xatosi: {escape(str(e))}", reply_markup=back_kb())
+        items = await published_movies(50)
+        if not items:
+            return await c.message.edit_text("🎬 <b>Katalog hozircha bo‘sh.</b>", reply_markup=back_kb())
+        await c.message.edit_text("🎬 <b>Kino katalogi</b>\n\nKerakli kinoni tanlang:", reply_markup=catalog_keyboard(items))
+    except Exception:
+        log.exception("Catalog load failed")
+        await c.message.edit_text("❌ Katalogni yuklashda xatolik.", reply_markup=back_kb())
+
+@dp.callback_query(F.data.startswith("movie:"))
+async def movie_detail(c: CallbackQuery, bot: Bot):
+    await c.answer()
+    movie_id = c.data.split(":", 1)[1]
+    try:
+        movies = await api("GET", "movies", {
+            "id": f"eq.{movie_id}", "status": "eq.published",
+            "select": "id,title_uz,title_ru,release_year,content_type,synopsis_uz,average_rating,ratings_count",
+            "limit": "1"
+        })
+        if not movies:
+            return await c.message.edit_text("🔎 Kino topilmadi.", reply_markup=back_kb())
+        movie = movies[0]
+        media = await api("GET", "media_files", {
+            "movie_id": f"eq.{movie_id}", "media_kind": "eq.video",
+            "select": "telegram_file_id,mime_type", "order": "is_primary.desc,created_at.desc", "limit": "1"
+        })
+        title = escape(movie.get("title_uz") or movie.get("title_ru") or "Nomsiz")
+        year = f" · {movie['release_year']}" if movie.get("release_year") else ""
+        desc = escape(movie.get("synopsis_uz") or "Tavsif mavjud emas.")
+        rating = float(movie.get("average_rating") or 0)
+        count = int(movie.get("ratings_count") or 0)
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="⭐ Reyting berish", callback_data=f"rateopen:{movie_id}")],
+            [InlineKeyboardButton(text="❤️ Sevimlilarga qo‘shish", callback_data=f"fav:{movie_id}")],
+            [InlineKeyboardButton(text="⬅️ Katalog", callback_data="catalog"),
+             InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")]
+        ])
+        detail = f"🎬 <b>{title}{year}</b>\n⭐ Reyting: <b>{rating:.1f}/10</b> · {count} ta baho\n\n{desc}"
+        if media:
+            file_id = media[0]["telegram_file_id"]
+            mime = media[0].get("mime_type") or ""
+            if mime.startswith("document:"):
+                await bot.send_document(c.from_user.id, file_id, caption=detail, reply_markup=kb)
+            else:
+                await bot.send_video(c.from_user.id, file_id, caption=detail, reply_markup=kb)
+            await c.message.edit_text(f"▶️ <b>{title}</b>\nVideo yuborildi.", reply_markup=back_kb())
+        else:
+            await c.message.edit_text(detail + "\n\n⚠️ Video fayli topilmadi.", reply_markup=kb)
+    except Exception:
+        log.exception("Movie detail/playback failed")
+        await c.message.edit_text("❌ Kino yoki video yuklanmadi.", reply_markup=back_kb())
+
+@dp.callback_query(F.data.startswith("rateopen:"))
+async def open_rating(c: CallbackQuery):
+    await c.answer()
+    movie_id = c.data.split(":", 1)[1]
+    rows = [[InlineKeyboardButton(text=f"{n} ⭐", callback_data=f"rate:{movie_id}:{n}") for n in range(1, 6)]]
+    rows.append([InlineKeyboardButton(text="⬅️ Kinoga qaytish", callback_data=f"movie:{movie_id}")])
+    await c.message.edit_text("⭐ <b>Kinoga 1 dan 5 gacha baho bering:</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+@dp.callback_query(F.data.startswith("rate:"))
+async def save_rating(c: CallbackQuery):
+    _, movie_id, stars_text = c.data.split(":")
+    stars = int(stars_text)
+    if not 1 <= stars <= 5:
+        return await c.answer("Noto‘g‘ri reyting", show_alert=True)
+    try:
+        user = await ensure_user(c.from_user)
+        existing = await api("GET", "movie_reviews", {
+            "user_id": f"eq.{user['id']}", "movie_id": f"eq.{movie_id}",
+            "select": "id", "limit": "1"
+        })
+        rating_value = stars * 2
+        if existing:
+            await api("PATCH", "movie_reviews", {"id": f"eq.{existing[0]['id']}"}, {"rating": rating_value})
+        else:
+            await api("POST", "movie_reviews", payload={
+                "user_id": user["id"], "movie_id": movie_id, "rating": rating_value, "is_visible": True
+            })
+        reviews = await api("GET", "movie_reviews", {
+            "movie_id": f"eq.{movie_id}", "is_visible": "eq.true", "select": "rating", "limit": "1000"
+        })
+        avg = sum(float(x["rating"]) for x in reviews) / max(1, len(reviews))
+        await api("PATCH", "movies", {"id": f"eq.{movie_id}"}, {
+            "average_rating": round(avg, 2), "ratings_count": len(reviews)
+        })
+        await c.answer("Bahoyingiz saqlandi ⭐")
+        await c.message.edit_text("⭐ <b>Reytingingiz saqlandi!</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🎬 Kino sahifasi", callback_data=f"movie:{movie_id}")],
+            [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")]
+        ]))
+    except Exception:
+        log.exception("Movie rating save failed")
+        await c.answer("Reytingni saqlashda xatolik", show_alert=True)
 
 async def save_user_movie(c, table, mid):
     try:
