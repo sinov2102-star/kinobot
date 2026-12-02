@@ -76,6 +76,19 @@ class RemoveMovie(StatesGroup):
 class AiRecommendation(StatesGroup):
     preference = State()
 
+class AdminCategoryFlow(StatesGroup):
+    name_uz = State()
+    name_ru = State()
+    slug = State()
+
+class AdminAdFlow(StatesGroup):
+    title = State()
+    content = State()
+    target_url = State()
+
+class AdminAddFlow(StatesGroup):
+    telegram_id = State()
+
 def back_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")]
@@ -190,16 +203,352 @@ async def ping(message: Message):
 async def show_id(message: Message):
     await message.answer(f"Telegram ID: <code>{message.from_user.id}</code>")
 
-@dp.message(Command("admin"))
-async def admin(message: Message):
-    if message.from_user.id not in ADMIN_IDS:
-        return await clean_send(message,"⛔ Sizda admin huquqi yo‘q.")
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="➕ Yangi kino qo‘shish", callback_data="admin:add")],
-        [InlineKeyboardButton(text="🗑 Katalogdan kino olib tashlash", callback_data="admin:remove")],
+async def is_admin_user(telegram_id: int):
+    if telegram_id in ADMIN_IDS:
+        return True
+    try:
+        users = await api("GET", "users", {
+            "telegram_id": f"eq.{telegram_id}", "select": "id", "limit": "1"
+        })
+        if not users:
+            return False
+        rows = await api("GET", "admins", {
+            "user_id": f"eq.{users[0]['id']}", "is_active": "eq.true",
+            "select": "id", "limit": "1"
+        })
+        return bool(rows)
+    except Exception:
+        log.exception("Admin permission lookup failed")
+        return False
+
+async def audit_admin(telegram_id: int, action: str, target_type=None, target_id=None, details=None):
+    try:
+        users = await api("GET", "users", {
+            "telegram_id": f"eq.{telegram_id}", "select": "id", "limit": "1"
+        })
+        await api("POST", "admin_audit_logs", payload={
+            "admin_user_id": users[0]["id"] if users else None,
+            "action": action, "target_type": target_type, "target_id": str(target_id) if target_id else None,
+            "details": details or {}
+        })
+    except Exception:
+        log.exception("Admin audit log write failed")
+
+def admin_menu_kb():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="➕ Kino qo‘shish", callback_data="admin:add"),
+         InlineKeyboardButton(text="🗑 Kino arxivlash", callback_data="admin:remove")],
+        [InlineKeyboardButton(text="📊 Statistika", callback_data="admin:stats"),
+         InlineKeyboardButton(text="🗂 Kategoriyalar", callback_data="admin:categories")],
+        [InlineKeyboardButton(text="📢 Reklamalar", callback_data="admin:ads"),
+         InlineKeyboardButton(text="👥 Adminlar", callback_data="admin:admins")],
         [InlineKeyboardButton(text="🏠 Foydalanuvchi menyusi", callback_data="back:menu")]
     ])
-    await clean_send(message, "🛠 <b>KinoBot — Admin panel</b>\n\nKerakli boshqaruv amalini tanlang.\n\n➕ Kino qo‘shish — yangi video va ma’lumotlarni katalogga joylaydi.\n🗑 Kino olib tashlash — filmni katalogdan arxivlaydi.", reply_markup=kb)
+
+@dp.message(Command("admin"))
+async def admin(message: Message):
+    if not await is_admin_user(message.from_user.id):
+        return await clean_send(message, "⛔ Sizda admin huquqi yo‘q.")
+    await clean_send(message,
+        "🛠 <b>KinoBot — Boshqaruv paneli</b>\\n\\n"
+        "📊 Statistika — foydalanuvchi, kino va obunalar holati.\\n"
+        "🗂 Kategoriyalar — katalog bo‘limlarini boshqarish.\\n"
+        "📢 Reklamalar — reklama yaratish va faollashtirish.\\n"
+        "👥 Adminlar — admin qo‘shish va o‘chirish (faqat asosiy egalar).",
+        reply_markup=admin_menu_kb())
+
+@dp.callback_query(F.data == "admin:stats")
+async def admin_stats(c: CallbackQuery):
+    if not await is_admin_user(c.from_user.id):
+        return await c.answer("Ruxsat yo‘q", show_alert=True)
+    await c.answer()
+    try:
+        users = await api("GET", "users", {"select":"id", "limit":"1000"})
+        movies = await api("GET", "movies", {"select":"id,status", "limit":"1000"})
+        subs = await api("GET", "subscriptions", {"select":"id,status,ends_at", "limit":"1000"})
+        active_subs = [x for x in subs if x.get("status") == "active" and x.get("ends_at") and x["ends_at"] > datetime.now(timezone.utc).isoformat()]
+        published = sum(1 for x in movies if x.get("status") == "published")
+        archived = sum(1 for x in movies if x.get("status") == "archived")
+        await edit_or_send(c.message,
+            "📊 <b>KinoBot statistikasi</b>\\n\\n"
+            f"👤 Foydalanuvchilar: <b>{len(users)}</b>\\n"
+            f"🎬 Nashrdagi kinolar: <b>{published}</b>\\n"
+            f"🗄 Arxivdagi kinolar: <b>{archived}</b>\\n"
+            f"💎 Faol Premium obunalar: <b>{len(active_subs)}</b>\\n"
+            f"📚 Jami obuna yozuvlari: <b>{len(subs)}</b>",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔄 Yangilash", callback_data="admin:stats")],
+                [InlineKeyboardButton(text="⬅️ Admin panel", callback_data="admin:home")]
+            ]))
+    except Exception:
+        log.exception("Admin stats failed")
+        await edit_or_send(c.message, "❌ Statistikani yuklashda xatolik.", reply_markup=back_kb())
+
+@dp.callback_query(F.data == "admin:home")
+async def admin_home(c: CallbackQuery):
+    if not await is_admin_user(c.from_user.id):
+        return await c.answer("Ruxsat yo‘q", show_alert=True)
+    await c.answer()
+    await edit_or_send(c.message, "🛠 <b>KinoBot — Boshqaruv paneli</b>\\nKerakli bo‘limni tanlang:", admin_menu_kb())
+
+@dp.callback_query(F.data == "admin:categories")
+async def admin_categories(c: CallbackQuery):
+    if not await is_admin_user(c.from_user.id):
+        return await c.answer("Ruxsat yo‘q", show_alert=True)
+    await c.answer()
+    try:
+        rows = await api("GET", "categories", {"select":"id,name_uz,name_ru,slug,is_active", "order":"sort_order.asc", "limit":"50"})
+        text_lines = ["🗂 <b>Kategoriyalar</b>"]
+        buttons = [[InlineKeyboardButton(text="➕ Kategoriya qo‘shish", callback_data="admin:category:add")]]
+        for row in rows:
+            status = "🟢" if row.get("is_active") else "⚪"
+            text_lines.append(f"{status} {escape(row['name_uz'])} / {escape(row['name_ru'])}")
+            buttons.append([InlineKeyboardButton(text=("⏸ " if row.get("is_active") else "▶️ ") + row["name_uz"][:38], callback_data=f"admin:category:toggle:{row['id']}")])
+        buttons.append([InlineKeyboardButton(text="⬅️ Admin panel", callback_data="admin:home")])
+        await edit_or_send(c.message, "\\n".join(text_lines), InlineKeyboardMarkup(inline_keyboard=buttons))
+    except Exception:
+        log.exception("Category management failed")
+        await edit_or_send(c.message, "❌ Kategoriyalarni yuklab bo‘lmadi.", reply_markup=back_kb())
+
+@dp.callback_query(F.data == "admin:category:add")
+async def admin_category_add(c: CallbackQuery, state: FSMContext):
+    if not await is_admin_user(c.from_user.id):
+        return await c.answer("Ruxsat yo‘q", show_alert=True)
+    await c.answer()
+    await state.clear()
+    await state.set_state(AdminCategoryFlow.name_uz)
+    await clean_send(c.message, "🗂 <b>Yangi kategoriya</b>\\n1/3 — O‘zbekcha nomini yuboring.")
+
+@dp.message(AdminCategoryFlow.name_uz)
+async def admin_category_uz(message: Message, state: FSMContext):
+    if not await is_admin_user(message.from_user.id):
+        await state.clear()
+        return await clean_send(message, "⛔ Ruxsat yo‘q.")
+    value = (message.text or "").strip()
+    if not value:
+        return await clean_send(message, "O‘zbekcha kategoriya nomini yuboring.")
+    await state.update_data(name_uz=value)
+    await state.set_state(AdminCategoryFlow.name_ru)
+    await clean_send(message, "2/3 — Ruscha nomini yuboring.")
+
+@dp.message(AdminCategoryFlow.name_ru)
+async def admin_category_ru(message: Message, state: FSMContext):
+    value = (message.text or "").strip()
+    if not value:
+        return await clean_send(message, "Ruscha kategoriya nomini yuboring.")
+    await state.update_data(name_ru=value)
+    await state.set_state(AdminCategoryFlow.slug)
+    await clean_send(message, "3/3 — URL uchun qisqa slug yuboring. Masalan: <code>fantastika</code>")
+
+@dp.message(AdminCategoryFlow.slug)
+async def admin_category_slug(message: Message, state: FSMContext):
+    slug = (message.text or "").strip().lower()
+    if not slug or any(ch not in "abcdefghijklmnopqrstuvwxyz0123456789-" for ch in slug):
+        return await clean_send(message, "Slug faqat lotin harflari, raqam va tire (-) dan iborat bo‘lsin.")
+    data = await state.get_data()
+    try:
+        created = await api("POST", "categories", payload={
+            "name_uz": data["name_uz"], "name_ru": data["name_ru"], "slug": slug,
+            "is_active": True
+        })
+        await audit_admin(message.from_user.id, "category_created", "category", created[0]["id"], {"slug":slug})
+        await state.clear()
+        await clean_send(message, "✅ <b>Kategoriya yaratildi.</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🗂 Kategoriyalarga qaytish", callback_data="admin:categories")],
+            [InlineKeyboardButton(text="⬅️ Admin panel", callback_data="admin:home")]
+        ]))
+    except Exception:
+        log.exception("Category creation failed")
+        await state.clear()
+        await clean_send(message, "❌ Kategoriya yaratilmadi. Slug avval ishlatilgan bo‘lishi mumkin.", reply_markup=back_kb())
+
+@dp.callback_query(F.data.startswith("admin:category:toggle:"))
+async def admin_category_toggle(c: CallbackQuery):
+    if not await is_admin_user(c.from_user.id):
+        return await c.answer("Ruxsat yo‘q", show_alert=True)
+    category_id = c.data.rsplit(":",1)[1]
+    try:
+        rows = await api("GET", "categories", {"id":f"eq.{category_id}", "select":"id,is_active", "limit":"1"})
+        if not rows:
+            return await c.answer("Kategoriya topilmadi", show_alert=True)
+        await api("PATCH", "categories", {"id":f"eq.{category_id}"}, {"is_active":not rows[0]["is_active"]})
+        await audit_admin(c.from_user.id, "category_toggled", "category", category_id, {})
+        await c.answer("Holat yangilandi")
+        await admin_categories(c)
+    except Exception:
+        log.exception("Category toggle failed")
+        await c.answer("Xatolik", show_alert=True)
+
+@dp.callback_query(F.data == "admin:ads")
+async def admin_ads(c: CallbackQuery):
+    if not await is_admin_user(c.from_user.id):
+        return await c.answer("Ruxsat yo‘q", show_alert=True)
+    await c.answer()
+    try:
+        rows = await api("GET", "ads", {"select":"id,title,placement,is_active,impressions,clicks", "order":"created_at.desc", "limit":"30"})
+        lines = ["📢 <b>Reklama boshqaruvi</b>"]
+        buttons = [[InlineKeyboardButton(text="➕ Reklama qo‘shish", callback_data="admin:ad:add")]]
+        for ad in rows:
+            state_icon = "🟢" if ad.get("is_active") else "⚪"
+            lines.append(f"{state_icon} <b>{escape(ad['title'])}</b> · {ad.get('placement','main_menu')} · 👁 {ad.get('impressions',0)} / 🔗 {ad.get('clicks',0)}")
+            buttons.append([InlineKeyboardButton(text=("⏸ " if ad.get("is_active") else "▶️ ") + ad["title"][:35], callback_data=f"admin:ad:toggle:{ad['id']}")])
+        buttons.append([InlineKeyboardButton(text="⬅️ Admin panel", callback_data="admin:home")])
+        await edit_or_send(c.message, "\\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons))
+    except Exception:
+        log.exception("Ads management failed")
+        await edit_or_send(c.message, "❌ Reklamalarni yuklab bo‘lmadi.", reply_markup=back_kb())
+
+@dp.callback_query(F.data == "admin:ad:add")
+async def admin_ad_add(c: CallbackQuery, state: FSMContext):
+    if not await is_admin_user(c.from_user.id):
+        return await c.answer("Ruxsat yo‘q", show_alert=True)
+    await c.answer()
+    await state.clear()
+    await state.set_state(AdminAdFlow.title)
+    await clean_send(c.message, "📢 <b>Yangi reklama</b>\\n1/3 — Reklama sarlavhasini yuboring.")
+
+@dp.message(AdminAdFlow.title)
+async def admin_ad_title(message: Message, state: FSMContext):
+    if not await is_admin_user(message.from_user.id):
+        await state.clear()
+        return await clean_send(message, "⛔ Ruxsat yo‘q.")
+    title = (message.text or "").strip()
+    if not title:
+        return await clean_send(message, "Reklama sarlavhasini yuboring.")
+    await state.update_data(title=title)
+    await state.set_state(AdminAdFlow.content)
+    await clean_send(message, "2/3 — Reklama matnini yuboring.")
+
+@dp.message(AdminAdFlow.content)
+async def admin_ad_content(message: Message, state: FSMContext):
+    content = (message.text or "").strip()
+    if not content:
+        return await clean_send(message, "Reklama matnini yuboring.")
+    await state.update_data(content=content)
+    await state.set_state(AdminAdFlow.target_url)
+    await clean_send(message, "3/3 — Havolani yuboring yoki <code>-</code> yuborib o‘tkazib yuboring.")
+
+@dp.message(AdminAdFlow.target_url)
+async def admin_ad_url(message: Message, state: FSMContext):
+    url = (message.text or "").strip()
+    if url == "-":
+        url = None
+    if url and not (url.startswith("https://") or url.startswith("http://")):
+        return await clean_send(message, "Havola http:// yoki https:// bilan boshlanishi kerak.")
+    data = await state.get_data()
+    try:
+        created = await api("POST", "ads", payload={
+            "title": data["title"], "content": data["content"], "target_url": url,
+            "placement": "main_menu", "is_active": True
+        })
+        await audit_admin(message.from_user.id, "ad_created", "ad", created[0]["id"], {})
+        await state.clear()
+        await clean_send(message, "✅ <b>Reklama yaratildi va faollashtirildi.</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📢 Reklamalarga qaytish", callback_data="admin:ads")],
+            [InlineKeyboardButton(text="⬅️ Admin panel", callback_data="admin:home")]
+        ]))
+    except Exception:
+        log.exception("Ad creation failed")
+        await state.clear()
+        await clean_send(message, "❌ Reklama yaratilmadi.", reply_markup=back_kb())
+
+@dp.callback_query(F.data.startswith("admin:ad:toggle:"))
+async def admin_ad_toggle(c: CallbackQuery):
+    if not await is_admin_user(c.from_user.id):
+        return await c.answer("Ruxsat yo‘q", show_alert=True)
+    ad_id = c.data.rsplit(":",1)[1]
+    try:
+        rows = await api("GET", "ads", {"id":f"eq.{ad_id}", "select":"id,is_active", "limit":"1"})
+        if not rows:
+            return await c.answer("Reklama topilmadi", show_alert=True)
+        await api("PATCH", "ads", {"id":f"eq.{ad_id}"}, {"is_active":not rows[0]["is_active"]})
+        await audit_admin(c.from_user.id, "ad_toggled", "ad", ad_id, {})
+        await c.answer("Holat yangilandi")
+        await admin_ads(c)
+    except Exception:
+        log.exception("Ad toggle failed")
+        await c.answer("Xatolik", show_alert=True)
+
+@dp.callback_query(F.data == "admin:admins")
+async def admin_admins(c: CallbackQuery):
+    if c.from_user.id not in ADMIN_IDS:
+        return await c.answer("Faqat asosiy egalar adminlarni boshqarishi mumkin.", show_alert=True)
+    await c.answer()
+    try:
+        rows = await api("GET", "admins", {"select":"id,user_id,role,is_active", "order":"created_at.desc", "limit":"50"})
+        lines = ["👥 <b>Adminlar ro‘yxati</b>", "Asosiy egalar: ADMIN_IDS orqali boshqariladi."]
+        buttons = [[InlineKeyboardButton(text="➕ Admin qo‘shish", callback_data="admin:admins:add")]]
+        for row in rows:
+            users = await api("GET", "users", {"id":f"eq.{row['user_id']}", "select":"telegram_id,username,first_name", "limit":"1"})
+            if not users:
+                continue
+            u = users[0]
+            label = f"{u.get('first_name') or u['telegram_id']} · {row['role']}"
+            lines.append(f"{'🟢' if row['is_active'] else '⚪'} {escape(label)}")
+            if row["is_active"]:
+                buttons.append([InlineKeyboardButton(text=f"⛔ O‘chirish: {u['telegram_id']}", callback_data=f"admin:admins:disable:{row['id']}")])
+        buttons.append([InlineKeyboardButton(text="⬅️ Admin panel", callback_data="admin:home")])
+        await edit_or_send(c.message, "\\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons))
+    except Exception:
+        log.exception("Admin list failed")
+        await edit_or_send(c.message, "❌ Adminlar ro‘yxatini yuklab bo‘lmadi.", reply_markup=back_kb())
+
+@dp.callback_query(F.data == "admin:admins:add")
+async def admin_admin_add(c: CallbackQuery, state: FSMContext):
+    if c.from_user.id not in ADMIN_IDS:
+        return await c.answer("Faqat asosiy egalar.", show_alert=True)
+    await c.answer()
+    await state.clear()
+    await state.set_state(AdminAddFlow.telegram_id)
+    await clean_send(c.message, "👥 <b>Admin qo‘shish</b>\\nYangi adminning Telegram ID raqamini yuboring.")
+
+@dp.message(AdminAddFlow.telegram_id)
+async def admin_admin_add_id(message: Message, state: FSMContext):
+    if message.from_user.id not in ADMIN_IDS:
+        await state.clear()
+        return await clean_send(message, "⛔ Ruxsat yo‘q.")
+    try:
+        target_id = int((message.text or "").strip())
+        if target_id <= 0:
+            raise ValueError()
+    except ValueError:
+        return await clean_send(message, "Telegram ID faqat musbat raqam bo‘lishi kerak.")
+    try:
+        users = await api("GET", "users", {"telegram_id":f"eq.{target_id}", "select":"id", "limit":"1"})
+        if users:
+            user_id = users[0]["id"]
+        else:
+            created_user = await api("POST", "users", payload={"telegram_id":target_id, "language_code":"uz"})
+            user_id = created_user[0]["id"]
+        existing = await api("GET", "admins", {"user_id":f"eq.{user_id}", "select":"id", "limit":"1"})
+        if existing:
+            await api("PATCH", "admins", {"id":f"eq.{existing[0]['id']}"}, {"is_active":True, "role":"admin"})
+        else:
+            await api("POST", "admins", payload={"user_id":user_id, "role":"admin", "is_active":True})
+        await audit_admin(message.from_user.id, "admin_added", "user", target_id, {})
+        await state.clear()
+        await clean_send(message, f"✅ <b>{target_id}</b> adminlar ro‘yxatiga qo‘shildi.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="👥 Adminlar", callback_data="admin:admins")],
+            [InlineKeyboardButton(text="⬅️ Admin panel", callback_data="admin:home")]
+        ]))
+    except Exception:
+        log.exception("Admin add failed")
+        await state.clear()
+        await clean_send(message, "❌ Admin qo‘shilmadi. Bazani tekshiring.", reply_markup=back_kb())
+
+@dp.callback_query(F.data.startswith("admin:admins:disable:"))
+async def admin_admin_disable(c: CallbackQuery):
+    if c.from_user.id not in ADMIN_IDS:
+        return await c.answer("Faqat asosiy egalar.", show_alert=True)
+    admin_row_id = c.data.rsplit(":",1)[1]
+    try:
+        await api("PATCH", "admins", {"id":f"eq.{admin_row_id}"}, {"is_active":False})
+        await audit_admin(c.from_user.id, "admin_disabled", "admin", admin_row_id, {})
+        await c.answer("Admin huquqi bekor qilindi")
+        await admin_admins(c)
+    except Exception:
+        log.exception("Admin disable failed")
+        await c.answer("Xatolik", show_alert=True)
 
 @dp.callback_query(F.data == "admin:add")
 async def admin_add_button(c: CallbackQuery, state: FSMContext):
