@@ -190,11 +190,11 @@ async def admin(message: Message):
     if message.from_user.id not in ADMIN_IDS:
         return await message.answer("⛔ Sizda admin huquqi yo‘q.")
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="➕ Kino qo‘shish", callback_data="admin:add")],
-        [InlineKeyboardButton(text="🗑 Kino olib tashlash", callback_data="admin:remove")],
-        [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")]
+        [InlineKeyboardButton(text="➕ Yangi kino qo‘shish", callback_data="admin:add")],
+        [InlineKeyboardButton(text="🗑 Katalogdan kino olib tashlash", callback_data="admin:remove")],
+        [InlineKeyboardButton(text="🏠 Foydalanuvchi menyusi", callback_data="back:menu")]
     ])
-    await message.answer("🎄 <b>KinoBot boshqaruv paneli</b>\nKerakli amalni tanlang:", reply_markup=kb)
+    await clean_send(message, "🛠 <b>KinoBot — Admin panel</b>\n\nKerakli boshqaruv amalini tanlang.\n\n➕ Kino qo‘shish — yangi video va ma’lumotlarni katalogga joylaydi.\n🗑 Kino olib tashlash — filmni katalogdan arxivlaydi.", reply_markup=kb)
 
 @dp.callback_query(F.data == "admin:add")
 async def admin_add_button(c: CallbackQuery, state: FSMContext):
@@ -206,7 +206,7 @@ async def begin_add_movie(message: Message, state: FSMContext, user_id: int):
         return await message.answer("⛔ Ruxsat yo‘q.")
     await state.clear()
     await state.set_state(AddMovie.title_uz)
-    await message.answer("🎄 <b>Yangi kino qo‘shish</b>\n\n1️⃣ Kino nomini o‘zbekcha yuboring.\n✖️ Bekor qilish: /cancel")
+    await clean_send(message, "➕ <b>Yangi kino qo‘shish</b>\n\n<b>1/6 — O‘zbekcha nomi</b>\nKino nomini yuboring.\n\nBekor qilish: /cancel")
 
 @dp.message(Command("addmovie"))
 async def add_movie_start(message: Message, state: FSMContext):
@@ -218,7 +218,7 @@ async def add_title_uz(message: Message, state: FSMContext):
         return await message.answer("✍️ Kino nomini matn ko‘rinishida yuboring.\n✖️ Bekor qilish: /cancel")
     await state.update_data(title_uz=message.text.strip())
     await state.set_state(AddMovie.video)
-    await message.answer("2️⃣ 🎥 <b>Endi video faylni yuboring.</b>\nMP4, MOV, MKV, AVI, WEBM va boshqa video formatlari qabul qilinadi.\n✖️ Bekor qilish: /cancel")
+    await clean_send(message, "🎥 <b>2/6 — Video fayl</b>\nKinoning videosini yuboring. MP4, MOV, MKV, AVI yoki WEBM formatlari qabul qilinadi.\n\nBekor qilish: /cancel")
 
 @dp.message(AddMovie.video, F.video)
 async def add_movie_video(message: Message, state: FSMContext):
@@ -226,7 +226,7 @@ async def add_movie_video(message: Message, state: FSMContext):
     await state.update_data(telegram_file_id=video.file_id, telegram_file_unique_id=video.file_unique_id,
                             file_size_bytes=video.file_size, mime_type=video.mime_type or "video/mp4")
     await state.set_state(AddMovie.title_ru)
-    await message.answer("✅ <b>Video qabul qilindi!</b>\n\n3️⃣ Ruscha nomini yuboring.\n✖️ Bekor qilish: /cancel")
+    await clean_send(message, "✅ Video qabul qilindi!\n\n<b>3/6 — Ruscha nomi</b>\nRus tilidagi nomini yuboring.\n\nBekor qilish: /cancel")
 
 @dp.message(AddMovie.video, F.document)
 async def add_movie_video_document(message: Message, state: FSMContext):
@@ -258,7 +258,7 @@ async def add_title_ru(message: Message, state: FSMContext):
          InlineKeyboardButton(text="🐻 Multfilm", callback_data="addtype:cartoon")],
         [InlineKeyboardButton(text="🎞 Hujjatli film", callback_data="addtype:documentary")]
     ])
-    await message.answer("4️⃣ <b>Kontent turini tanlang:</b>\n✖️ Bekor qilish: /cancel", reply_markup=kb)
+    await clean_send(message, "🎞 <b>4/6 — Kontent turi</b>\nQuyidagilardan birini tanlang:", reply_markup=kb)
 
 @dp.callback_query(F.data.startswith("addtype:"))
 async def add_type(c: CallbackQuery, state: FSMContext):
@@ -281,7 +281,7 @@ async def add_type(c: CallbackQuery, state: FSMContext):
          InlineKeyboardButton(text="❔ Noma’lum", callback_data="addyear:0")]
     ])
     await c.answer("Tur tanlandi")
-    await c.message.answer(f"✅ Tanlandi: {labels[val]}\n\n5️⃣ <b>Chiqqan yilini tanlang:</b>\n✖️ Bekor qilish: /cancel", reply_markup=kb)
+    await clean_send(c.message, f"✅ Kontent turi: <b>{labels[val]}</b>\n\n<b>5/6 — Chiqqan yili</b>\nYilni tanlang:", reply_markup=kb)
 
 @dp.callback_query(F.data.startswith("addyear:"))
 async def add_year_choice(c: CallbackQuery, state: FSMContext):
@@ -291,12 +291,12 @@ async def add_year_choice(c: CallbackQuery, state: FSMContext):
     if value == "custom":
         await state.set_state(AddMovie.custom_year)
         await c.answer()
-        return await c.message.answer("📅 Yilni raqam bilan yuboring (masalan: 2020).\n✖️ Bekor qilish: /cancel")
+        return await clean_send(c.message, "📅 <b>5/6 — Chiqqan yili</b>\nYilni raqam bilan yuboring (masalan, 2020).\n\nBekor qilish: /cancel")
     year = int(value)
     await state.update_data(release_year=year or None)
     await state.set_state(AddMovie.description)
     await c.answer("Yil tanlandi")
-    await c.message.answer("6️⃣ 📝 <b>Kino haqida qisqa tavsif yuboring:</b>\n✖️ Bekor qilish: /cancel")
+    await clean_send(c.message, "📝 <b>6/6 — Kino tavsifi</b>\nTomoshabinlarga ko‘rinadigan qisqa tavsifni yuboring.\n\nBekor qilish: /cancel")
 
 @dp.message(AddMovie.custom_year)
 async def add_custom_year(message: Message, state: FSMContext):
@@ -308,7 +308,7 @@ async def add_custom_year(message: Message, state: FSMContext):
         return await message.answer("⚠️ Yil 1888–2200 oralig‘ida bo‘lishi kerak.")
     await state.update_data(release_year=year)
     await state.set_state(AddMovie.description)
-    await message.answer("6️⃣ 📝 <b>Kino haqida qisqa tavsif yuboring:</b>\n✖️ Bekor qilish: /cancel")
+    await clean_send(message, "📝 <b>6/6 — Kino tavsifi</b>\nTomoshabinlarga ko‘rinadigan qisqa tavsifni yuboring.\n\nBekor qilish: /cancel")
 
 @dp.message(AddMovie.description)
 async def add_desc(message: Message, state: FSMContext):
@@ -336,10 +336,10 @@ async def add_desc(message: Message, state: FSMContext):
             "file_size_bytes": data.get("file_size_bytes"),
             "is_primary": True
         })
-        await message.answer("🎉 <b>Kino muvaffaqiyatli qo‘shildi!</b>\n🎥 Video va ma’lumotlar katalogga saqlandi.", reply_markup=back_kb())
+        await clean_send(message, "✅ <b>Kino muvaffaqiyatli qo‘shildi!</b>\nVideo va barcha ma’lumotlar katalogga saqlandi.", reply_markup=back_kb())
     except Exception:
         log.exception("Movie/media insert failed")
-        await message.answer("❌ Kino yoki video bazaga saqlanmadi. Admin loglarni tekshirishi kerak.", reply_markup=back_kb())
+        await clean_send(message, "❌ <b>Kino saqlanmadi</b>\nVideo yoki ma’lumotlarni bazaga yozishda xatolik yuz berdi. Loglarni tekshiring.", reply_markup=back_kb())
     await state.clear()
 
 @dp.message(Command("removemovie"))
@@ -348,7 +348,7 @@ async def remove_movie_start(message: Message, state: FSMContext):
         return await message.answer("⛔ Sizda admin huquqi yo‘q.")
     await state.clear()
     await state.set_state(RemoveMovie.search)
-    await message.answer("🗑 <b>Kino olib tashlash</b>\n\nOlib tashlamoqchi bo‘lgan kino nomini yuboring:", reply_markup=back_kb())
+    await clean_send(message, "🗑 <b>Katalogdan kino olib tashlash</b>\n\nO‘chirmoqchi bo‘lgan kino nomini yuboring. Kino butunlay o‘chmaydi, arxivlanadi.\n\nBekor qilish: /cancel")
 
 @dp.callback_query(F.data == "admin:remove")
 async def admin_remove_button(c: CallbackQuery, state: FSMContext):
@@ -357,7 +357,7 @@ async def admin_remove_button(c: CallbackQuery, state: FSMContext):
     await c.answer()
     await state.clear()
     await state.set_state(RemoveMovie.search)
-    await c.message.answer("🗑 <b>Kino olib tashlash</b>\n\nKino nomini yuboring:", reply_markup=back_kb())
+    await clean_send(c.message, "🗑 <b>Katalogdan kino olib tashlash</b>\n\nQidirish uchun kino nomini yuboring. Kino butunlay o‘chmaydi, arxivlanadi.\n\nBekor qilish: /cancel")
 
 @dp.message(RemoveMovie.search)
 async def remove_movie_search(message: Message, state: FSMContext):
@@ -375,10 +375,10 @@ async def remove_movie_search(message: Message, state: FSMContext):
             label = (m.get("title_uz") or m.get("title_ru") or "Nomsiz")[:45]
             rows.append([InlineKeyboardButton(text=f"🗑 {label}", callback_data=f"remove:{m['id']}")])
         rows.append([InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="back:menu")])
-        await message.answer("Olib tashlash uchun kinoni tanlang:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+        await clean_send(message, "🗑 <b>Topilgan kinolar</b>\nArxivlash uchun kerakli nomni tanlang:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
     except Exception:
         log.exception("Movie search for removal failed")
-        await message.answer("❌ Qidirishda xatolik yuz berdi.", reply_markup=back_kb())
+        await clean_send(message, "❌ <b>Qidiruv bajarilmadi</b>\nBirozdan so‘ng qayta urinib ko‘ring.", reply_markup=back_kb())
 
 @dp.callback_query(F.data.startswith("remove:"))
 async def remove_movie_confirm(c: CallbackQuery):
@@ -391,7 +391,7 @@ async def remove_movie_confirm(c: CallbackQuery):
             return await c.answer("Kino topilmadi.", show_alert=True)
         await api("PATCH", "movies", {"id":f"eq.{movie_id}"}, {"status":"archived"})
         await c.answer("Kino katalogdan olib tashlandi")
-        await c.message.answer(f"🗑 <b>{escape(rows[0]['title_uz'])}</b> arxivga olindi va katalogdan yashirildi.", reply_markup=back_kb())
+        await clean_send(c.message, f"✅ <b>{escape(rows[0]['title_uz'])}</b> katalogdan olib tashlandi.\nFilm arxivga saqlandi.", reply_markup=back_kb())
     except Exception:
         log.exception("Movie archive failed")
         await c.answer("Olib tashlashda xatolik", show_alert=True)
