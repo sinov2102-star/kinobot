@@ -188,7 +188,7 @@ async def show_id(message: Message):
 @dp.message(Command("admin"))
 async def admin(message: Message):
     if message.from_user.id not in ADMIN_IDS:
-        return await message.answer("⛔ Sizda admin huquqi yo‘q.")
+        return await clean_send(message,"⛔ Sizda admin huquqi yo‘q.")
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="➕ Yangi kino qo‘shish", callback_data="admin:add")],
         [InlineKeyboardButton(text="🗑 Katalogdan kino olib tashlash", callback_data="admin:remove")],
@@ -203,7 +203,7 @@ async def admin_add_button(c: CallbackQuery, state: FSMContext):
 
 async def begin_add_movie(message: Message, state: FSMContext, user_id: int):
     if user_id not in ADMIN_IDS:
-        return await message.answer("⛔ Ruxsat yo‘q.")
+        return await clean_send(message,"⛔ Ruxsat yo‘q.")
     await state.clear()
     await state.set_state(AddMovie.title_uz)
     await clean_send(message, "➕ <b>Yangi kino qo‘shish</b>\n\n<b>1/6 — O‘zbekcha nomi</b>\nKino nomini yuboring.\n\nBekor qilish: /cancel")
@@ -215,7 +215,7 @@ async def add_movie_start(message: Message, state: FSMContext):
 @dp.message(AddMovie.title_uz)
 async def add_title_uz(message: Message, state: FSMContext):
     if not message.text or not message.text.strip():
-        return await message.answer("✍️ Kino nomini matn ko‘rinishida yuboring.\n✖️ Bekor qilish: /cancel")
+        return await clean_send(message,"✍️ Kino nomini matn ko‘rinishida yuboring.\n✖️ Bekor qilish: /cancel")
     await state.update_data(title_uz=message.text.strip())
     await state.set_state(AddMovie.video)
     await clean_send(message, "🎥 <b>2/6 — Video fayl</b>\nKinoning videosini yuboring. MP4, MOV, MKV, AVI yoki WEBM formatlari qabul qilinadi.\n\nBekor qilish: /cancel")
@@ -235,20 +235,20 @@ async def add_movie_video_document(message: Message, state: FSMContext):
     mime = (doc.mime_type or "").lower()
     video_exts = (".mp4", ".m4v", ".mov", ".mkv", ".avi", ".webm", ".mpeg", ".mpg", ".3gp", ".ts", ".m2ts", ".wmv", ".flv", ".ogv")
     if not (mime.startswith("video/") or name.endswith(video_exts)):
-        return await message.answer("⚠️ Video formatdagi fayl yuboring.\n✖️ Bekor qilish: /cancel")
+        return await clean_send(message,"⚠️ Video formatdagi fayl yuboring.\n✖️ Bekor qilish: /cancel")
     await state.update_data(telegram_file_id=doc.file_id, telegram_file_unique_id=doc.file_unique_id,
                             file_size_bytes=doc.file_size, mime_type=f"document:{mime or 'application/octet-stream'}")
     await state.set_state(AddMovie.title_ru)
-    await message.answer("✅ <b>Video fayl qabul qilindi!</b>\n\n3️⃣ Ruscha nomini yuboring.\n✖️ Bekor qilish: /cancel")
+    await clean_send(message,"✅ <b>Video fayl qabul qilindi!</b>\n\n3️⃣ Ruscha nomini yuboring.\n✖️ Bekor qilish: /cancel")
 
 @dp.message(AddMovie.video)
 async def add_movie_video_invalid(message: Message):
-    await message.answer("🎥 Video yoki video formatdagi hujjat yuboring.\n✖️ Bekor qilish: /cancel")
+    await clean_send(message,"🎥 Video yoki video formatdagi hujjat yuboring.\n✖️ Bekor qilish: /cancel")
 
 @dp.message(AddMovie.title_ru)
 async def add_title_ru(message: Message, state: FSMContext):
     if not message.text or not message.text.strip():
-        return await message.answer("✍️ Ruscha nomini matn ko‘rinishida yuboring.")
+        return await clean_send(message,"✍️ Ruscha nomini matn ko‘rinishida yuboring.")
     await state.update_data(title_ru=message.text.strip())
     await state.set_state(AddMovie.type)
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -303,9 +303,9 @@ async def add_custom_year(message: Message, state: FSMContext):
     try:
         year = int(message.text.strip())
     except (ValueError, AttributeError):
-        return await message.answer("📅 Yilni raqam bilan yuboring. Masalan: 2020")
+        return await clean_send(message,"📅 Yilni raqam bilan yuboring. Masalan: 2020")
     if not 1888 <= year <= 2200:
-        return await message.answer("⚠️ Yil 1888–2200 oralig‘ida bo‘lishi kerak.")
+        return await clean_send(message,"⚠️ Yil 1888–2200 oralig‘ida bo‘lishi kerak.")
     await state.update_data(release_year=year)
     await state.set_state(AddMovie.description)
     await clean_send(message, "📝 <b>6/6 — Kino tavsifi</b>\nTomoshabinlarga ko‘rinadigan qisqa tavsifni yuboring.\n\nBekor qilish: /cancel")
@@ -313,7 +313,7 @@ async def add_custom_year(message: Message, state: FSMContext):
 @dp.message(AddMovie.description)
 async def add_desc(message: Message, state: FSMContext):
     if not message.text or not message.text.strip():
-        return await message.answer("📝 Tavsifni matn ko‘rinishida yuboring.")
+        return await clean_send(message,"📝 Tavsifni matn ko‘rinishida yuboring.")
     data = await state.get_data()
     movie_payload = {
         "title_uz": data["title_uz"],
@@ -345,7 +345,7 @@ async def add_desc(message: Message, state: FSMContext):
 @dp.message(Command("removemovie"))
 async def remove_movie_start(message: Message, state: FSMContext):
     if message.from_user.id not in ADMIN_IDS:
-        return await message.answer("⛔ Sizda admin huquqi yo‘q.")
+        return await clean_send(message,"⛔ Sizda admin huquqi yo‘q.")
     await state.clear()
     await state.set_state(RemoveMovie.search)
     await clean_send(message, "🗑 <b>Katalogdan kino olib tashlash</b>\n\nO‘chirmoqchi bo‘lgan kino nomini yuboring. Kino butunlay o‘chmaydi, arxivlanadi.\n\nBekor qilish: /cancel")
@@ -363,13 +363,13 @@ async def admin_remove_button(c: CallbackQuery, state: FSMContext):
 async def remove_movie_search(message: Message, state: FSMContext):
     if message.from_user.id not in ADMIN_IDS:
         await state.clear()
-        return await message.answer("⛔ Ruxsat yo‘q.")
+        return await clean_send(message,"⛔ Ruxsat yo‘q.")
     if not message.text or not message.text.strip():
-        return await message.answer("✍️ Kino nomini yozing.")
+        return await clean_send(message,"✍️ Kino nomini yozing.")
     try:
         items = await published_movies(10, message.text.strip())
         if not items:
-            return await message.answer("🔎 Bunday kino topilmadi. Boshqa nom bilan urinib ko‘ring.", reply_markup=back_kb())
+            return await clean_send(message,"🔎 Bunday kino topilmadi. Boshqa nom bilan urinib ko‘ring.", reply_markup=back_kb())
         rows = []
         for m in items:
             label = (m.get("title_uz") or m.get("title_ru") or "Nomsiz")[:45]
