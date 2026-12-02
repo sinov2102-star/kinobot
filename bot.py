@@ -621,7 +621,6 @@ async def admin_sponsor_remove(c: CallbackQuery):
         removed = channels.pop(index)
         await set_bot_setting("sponsor_channels", channels)
         await audit_admin(c.from_user.id, "sponsor_removed", "channel", removed["username"], {})
-        await c.answer("Homiy kanal olib tashlandi")
         await admin_sponsor(c)
     except Exception:
         log.exception("Sponsor channel removal failed")
@@ -673,19 +672,25 @@ class MandatoryChannelMiddleware(BaseMiddleware):
 @dp.callback_query(F.data == "mandatory:check")
 async def mandatory_channel_check(c: CallbackQuery):
     try:
-        channel = await get_bot_setting("mandatory_channel", "")
-        if not channel:
-            await c.answer("Majburiy obuna o‘chirilgan.")
-            return
-        member = await c.bot.get_chat_member(channel, c.from_user.id)
-        ok = member.status in ("creator", "administrator", "member") or (member.status == "restricted" and getattr(member, "is_member", False))
-        if not ok:
-            return await c.answer("Hali kanalga obuna bo‘lmagansiz.", show_alert=True)
-        await c.answer("Obuna tasdiqlandi!")
+        channels = await get_sponsor_channels()
+        if not channels:
+            await c.answer("Hozircha homiy kanallar yo‘q.")
+            return await clean_send(c.message, "🎬 <b>KinoBot</b>ga xush kelibsiz!\nKerakli bo‘limni tanlang:", MENU)
+        missing = []
+        for channel in channels:
+            member = await c.bot.get_chat_member(channel["username"], c.from_user.id)
+            ok = member.status in ("creator", "administrator", "member") or (
+                member.status == "restricted" and getattr(member, "is_member", False)
+            )
+            if not ok:
+                missing.append(channel["username"])
+        if missing:
+            return await c.answer("Hali obuna bo‘lmagan homiy kanallar bor: " + ", ".join(missing), show_alert=True)
+        await c.answer("Barcha homiylarga obuna tasdiqlandi!")
         await clean_send(c.message, "🎬 <b>KinoBot</b>ga xush kelibsiz!\nKerakli bo‘limni tanlang:", MENU)
     except Exception:
-        log.exception("Membership recheck failed")
-        await c.answer("Obunani tekshirib bo‘lmadi. Bot kanal admini ekanini tekshiring.", show_alert=True)
+        log.exception("Sponsor membership recheck failed")
+        await c.answer("Obunani tekshirib bo‘lmadi. Bot barcha homiy kanallarda administrator ekanini tekshiring.", show_alert=True)
 
 @dp.callback_query(F.data == "admin:admins")
 async def admin_admins(c: CallbackQuery):
