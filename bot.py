@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 from aiogram import Bot, Dispatcher, F
+from aiogram import BaseMiddleware
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
@@ -88,6 +89,10 @@ class AdminAdFlow(StatesGroup):
 
 class AdminAddFlow(StatesGroup):
     telegram_id = State()
+
+class SponsorChannelFlow(StatesGroup):
+    username = State()
+    url = State()
 
 def back_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -242,6 +247,7 @@ def admin_menu_kb():
          InlineKeyboardButton(text="🗂 Kategoriyalar", callback_data="admin:categories")],
         [InlineKeyboardButton(text="📢 Reklamalar", callback_data="admin:ads"),
          InlineKeyboardButton(text="👥 Adminlar", callback_data="admin:admins")],
+        [InlineKeyboardButton(text="🤝 Homiy / majburiy kanal", callback_data="admin:sponsor")],
         [InlineKeyboardButton(text="🏠 Foydalanuvchi menyusi", callback_data="back:menu")]
     ])
 
@@ -396,7 +402,8 @@ async def admin_ads(c: CallbackQuery):
         for ad in rows:
             state_icon = "🟢" if ad.get("is_active") else "⚪"
             lines.append(f"{state_icon} <b>{escape(ad['title'])}</b> · {ad.get('placement','main_menu')} · 👁 {ad.get('impressions',0)} / 🔗 {ad.get('clicks',0)}")
-            buttons.append([InlineKeyboardButton(text=("⏸ " if ad.get("is_active") else "▶️ ") + ad["title"][:35], callback_data=f"admin:ad:toggle:{ad['id']}")])
+            buttons.append([InlineKeyboardButton(text=("⏸ " if ad.get("is_active") else "▶️ ") + ad["title"][:27], callback_data=f"admin:ad:toggle:{ad['id']}")])
+            buttons.append([InlineKeyboardButton(text=f"🗑 Reklamani o‘chirish: {ad['title'][:25]}", callback_data=f"admin:ad:delete:{ad['id']}")])
         buttons.append([InlineKeyboardButton(text="⬅️ Admin panel", callback_data="admin:home")])
         await edit_or_send(c.message, "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons))
     except Exception:
@@ -478,6 +485,158 @@ async def admin_ad_toggle(c: CallbackQuery):
     except Exception:
         log.exception("Ad toggle failed")
         await c.answer("Xatolik", show_alert=True)
+
+@dp.callback_query(F.data.startswith("admin:ad:delete:"))
+async def admin_ad_delete(c: CallbackQuery):
+    if not await is_admin_user(c.from_user.id):
+        return await c.answer("Ruxsat yo‘q", show_alert=True)
+    ad_id = c.data.rsplit(":", 1)[1]
+    try:
+        rows = await api("GET", "ads", {"id": f"eq.{ad_id}", "select": "id,title", "limit": "1"})
+        if not rows:
+            return await c.answer("Reklama topilmadi", show_alert=True)
+        await api("DELETE", "ads", {"id": f"eq.{ad_id}"})
+        await audit_admin(c.from_user.id, "ad_deleted", "ad", ad_id, {"title": rows[0].get("title")})
+        await c.answer("Reklama butunlay o‘chirildi")
+        await admin_ads(c)
+    except Exception:
+        log.exception("Ad delete failed")
+        await c.answer("Reklamani o‘chirib bo‘lmadi", show_alert=True)
+
+async def get_bot_setting(key: str, default=None):
+    rows = await api("GET", "bot_settings", {"key": f"eq.{key}", "select": "value", "limit": "1"})
+    return rows[0]["value"] if rows else default
+
+async def set_bot_setting(key: str, value):
+    rows = await api("GET", "bot_settings", {"key": f"eq.{key}", "select": "key", "limit": "1"})
+    if rows:
+        await api("PATCH", "bot_settings", {"key": f"eq.{key}"}, {"value": value})
+    else:
+        await api("POST", "bot_settings", payload={"key": key, "value": value})
+
+@dp.callback_query(F.data == "admin:sponsor")
+async def admin_sponsor(c: CallbackQuery):
+    if not await is_admin_user(c.from_user.id):
+        return await c.answer("Ruxsat yo‘q", show_alert=True)
+    await c.answer()
+    try:
+        channel = await get_bot_setting("mandatory_channel", "")
+        url = await get_bot_setting("mandatory_channel_url", "")
+        status = f"Faol kanal: <b>{escape(str(channel))}</b>\nHavola: {escape(str(url))}" if channel else "Majburiy obuna hozircha o‘chirilgan."
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔄 Homiy kanalini almashtirish", callback_data="admin:sponsor:set")],
+            [InlineKeyboardButton(text="🗑 Majburiy obunani o‘chirish", callback_data="admin:sponsor:disable")],
+            [InlineKeyboardButton(text="⬅️ Admin panel", callback_data="admin:home")]
+        ])
+        await edit_or_send(c.message, "🤝 <b>Homiy / majburiy kanal</b>\n\n"+status+"\n\nBot kanalga administrator qilib qo‘yilishi shart.", kb)
+    except Exception:
+        log.exception("Sponsor settings read failed")
+        await edit_or_send(c.message, "❌ Kanal sozlamalarini o‘qib bo‘lmadi.", reply_markup=back_kb())
+
+@dp.callback_query(F.data == "admin:sponsor:set")
+async def admin_sponsor_set(c: CallbackQuery, state: FSMContext):
+    if not await is_admin_user(c.from_user.id):
+        return await c.answer("Ruxsat yo‘q", show_alert=True)
+    await c.answer()
+    await state.clear()
+    await state.set_state(SponsorChannelFlow.username)
+    await clean_send(c.message, "🤝 <b>Homiy kanalini almashtirish</b>\n1/2 — Kanal username’ini yuboring. Masalan: <code>@kinobot_uz</code>")
+
+@dp.message(SponsorChannelFlow.username)
+async def sponsor_channel_username(message: Message, state: FSMContext):
+    if not await is_admin_user(message.from_user.id):
+        await state.clear()
+        return await clean_send(message, "⛔ Ruxsat yo‘q.")
+    username = (message.text or "").strip()
+    if not username.startswith("@") or len(username) < 5:
+        return await clean_send(message, "Kanal username’i @ bilan boshlanishi kerak. Masalan: @kinobot_uz")
+    await state.update_data(channel=username)
+    await state.set_state(SponsorChannelFlow.url)
+    await clean_send(message, "2/2 — Kanalga obuna bo‘lish havolasini yuboring (https://t.me/...).")
+
+@dp.message(SponsorChannelFlow.url)
+async def sponsor_channel_url(message: Message, state: FSMContext):
+    if not await is_admin_user(message.from_user.id):
+        await state.clear()
+        return await clean_send(message, "⛔ Ruxsat yo‘q.")
+    url = (message.text or "").strip()
+    if not url.startswith("https://t.me/"):
+        return await clean_send(message, "Havola https://t.me/ bilan boshlanishi kerak.")
+    data = await state.get_data()
+    try:
+        await set_bot_setting("mandatory_channel", data["channel"])
+        await set_bot_setting("mandatory_channel_url", url)
+        await audit_admin(message.from_user.id, "sponsor_channel_replaced", "channel", data["channel"], {"url": url})
+        await state.clear()
+        await clean_send(message, "✅ <b>Homiy kanal almashtirildi.</b> Endi foydalanuvchilar botdan foydalanishdan oldin shu kanalga obuna bo‘lishi kerak.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🤝 Kanal sozlamalari", callback_data="admin:sponsor")],
+            [InlineKeyboardButton(text="⬅️ Admin panel", callback_data="admin:home")]
+        ]))
+    except Exception:
+        log.exception("Sponsor channel update failed")
+        await state.clear()
+        await clean_send(message, "❌ Kanalni saqlab bo‘lmadi. SQL migratsiya bajarilganini tekshiring.", reply_markup=back_kb())
+
+@dp.callback_query(F.data == "admin:sponsor:disable")
+async def admin_sponsor_disable(c: CallbackQuery):
+    if not await is_admin_user(c.from_user.id):
+        return await c.answer("Ruxsat yo‘q", show_alert=True)
+    try:
+        await set_bot_setting("mandatory_channel", "")
+        await set_bot_setting("mandatory_channel_url", "")
+        await audit_admin(c.from_user.id, "mandatory_channel_disabled", "channel", None, {})
+        await c.answer("Majburiy obuna o‘chirildi")
+        await admin_sponsor(c)
+    except Exception:
+        log.exception("Mandatory channel disable failed")
+        await c.answer("Xatolik", show_alert=True)
+
+class MandatoryChannelMiddleware(BaseMiddleware):
+    async def __call__(self, handler, event, data):
+        user = getattr(event, "from_user", None)
+        if not user or getattr(event, "chat", None) and event.chat.type != "private":
+            return await handler(event, data)
+        if await is_admin_user(user.id):
+            return await handler(event, data)
+        try:
+            channel = await get_bot_setting("mandatory_channel", "")
+            channel_url = await get_bot_setting("mandatory_channel_url", "")
+            if not channel:
+                return await handler(event, data)
+            member = await data["bot"].get_chat_member(channel, user.id)
+            if member.status in ("creator", "administrator", "member") or (member.status == "restricted" and getattr(member, "is_member", False)):
+                return await handler(event, data)
+        except Exception:
+            log.exception("Mandatory channel membership check failed")
+        markup = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📢 Kanalga obuna bo‘lish", url=channel_url or "https://t.me/")],
+            [InlineKeyboardButton(text="✅ Obunani tekshirish", callback_data="mandatory:check")]
+        ])
+        notice = "🔒 <b>KinoBotdan foydalanish uchun homiy kanalga obuna bo‘ling.</b>\nObuna bo‘lgach, «Obunani tekshirish» tugmasini bosing."
+        if isinstance(event, Message):
+            await clean_send(event, notice, reply_markup=markup)
+        elif isinstance(event, CallbackQuery):
+            await event.answer("Avval homiy kanalga obuna bo‘ling.", show_alert=True)
+            if event.message:
+                await clean_send(event.message, notice, reply_markup=markup)
+        return None
+
+@dp.callback_query(F.data == "mandatory:check")
+async def mandatory_channel_check(c: CallbackQuery):
+    try:
+        channel = await get_bot_setting("mandatory_channel", "")
+        if not channel:
+            await c.answer("Majburiy obuna o‘chirilgan.")
+            return
+        member = await c.bot.get_chat_member(channel, c.from_user.id)
+        ok = member.status in ("creator", "administrator", "member") or (member.status == "restricted" and getattr(member, "is_member", False))
+        if not ok:
+            return await c.answer("Hali kanalga obuna bo‘lmagansiz.", show_alert=True)
+        await c.answer("Obuna tasdiqlandi!")
+        await clean_send(c.message, "🎬 <b>KinoBot</b>ga xush kelibsiz!\nKerakli bo‘limni tanlang:", MENU)
+    except Exception:
+        log.exception("Membership recheck failed")
+        await c.answer("Obunani tekshirib bo‘lmadi. Bot kanal admini ekanini tekshiring.", show_alert=True)
 
 @dp.callback_query(F.data == "admin:admins")
 async def admin_admins(c: CallbackQuery):
@@ -1226,6 +1385,9 @@ async def main():
         await dp.start_polling(bot)
     finally:
         await bot.session.close()
+
+dp.message.middleware(MandatoryChannelMiddleware())
+dp.callback_query.middleware(MandatoryChannelMiddleware())
 
 if __name__ == "__main__":
     asyncio.run(main())
