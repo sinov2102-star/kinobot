@@ -1,37 +1,34 @@
 # KinoBot
 
-KinoBot — Uzbek va rus tillaridagi kino, serial, anime, multfilm va hujjatli filmlar katalogi uchun Telegram bot.
+Telegram kino katalogi: Uzbek/Russian UI, Supabase PostgreSQL backend va Aiogram 3.
 
-[![Deploy to FadeHost](https://fadehost.com/deploy-button.svg)](https://laplace.fadehost.com/register?intent=bot&repo=https://github.com/sinov2102-star/kinobot)
+## Ishga tushirish (FadeHost)
 
-## Hozirgi sinov versiyasi
+Repository: `sinov2102-star/kinobot` · Branch: `main` · Start: `python bot.py`
 
-- `/start` — asosiy menyu
-- `/help` — yordam
-- `/ping` — bot ishlashini tekshirish
-- `/id` — Telegram ID
-- 8 ta inline menyu tugmasi
-- Aiogram 3 va long-polling
+FadeHost Environment Variables:
+- `BOT_TOKEN` — BotFather tokeni
+- `SUPABASE_URL` — `https://ahhibpbxuogvfydoqles.supabase.co`
+- `SUPABASE_SERVICE_ROLE_KEY` — Supabase server-side secret/service-role key. Uni faqat FadeHost secrets ichida saqlang; GitHub yoki chatga yubormang.
+- `ADMIN_IDS` — admin Telegram ID'lari, vergul bilan ajratiladi (masalan `123456789`). Botdagi `/id` orqali o‘z ID'ingizni bilib oling.
 
-Kino qidirish, katalog, AI tavsiyasi, sevimlilar, profil va Premium bo‘limlari hozircha sinov uchun joylashtirilgan; ular keyingi bosqichlarda Supabase bilan ulanadi.
+O‘zgaruvchilarni saqlagach, FadeHost'da **Redeploy/Restart** qiling.
 
-## FadeHost'da ishga tushirish
+## Hozir ishlaydigan funksiyalar
 
-1. Yuqoridagi **Deploy to FadeHost** tugmasini bosing yoki FadeHost panelida **Bots → Host a bot** ni tanlang.
-2. GitHub repozitoriy sifatida `sinov2102-star/kinobot`, branch sifatida `main` ni tanlang.
-3. Environment variable qo‘shing: `BOT_TOKEN` = BotFather bergan bot tokeni.
-4. Start command: `python bot.py` (odatda avtomatik aniqlanadi).
-5. Deploy tugagach, Telegram'da botga `/start` yuboring.
+- `/start`, `/help`, `/ping`, `/id`
+- Supabase'da Telegram foydalanuvchisini ro‘yxatdan o‘tkazish
+- Katalogdan e'lon qilingan kinolarni ko‘rsatish
+- O‘zbekcha/ruscha nom bo‘yicha qidirish
+- Sevimlilar va keyinroq ko‘rish ro‘yxatlari
+- TOP-10 (reyting bo‘yicha)
+- Profilning boshlang‘ich ko‘rinishi
+- `/admin` va `/addmovie` orqali katalogga kino kiritish (ADMIN_IDS bilan himoyalangan)
 
-Bot polling rejimida ishlaydi; webhook yoki ochiq port talab qilinmaydi.
+AI tavsiyasi va Premium to‘lovlari hali integratsiya qilinmagan. Video faylni botga yuborish/streaming ham hali qo‘shilmagan.
 
-## Xavfsizlik
+## Ma'lumotlar bazasi
 
-- Bot tokenini GitHub'ga yoki chatga joylamang.
-- Tokenni faqat FadeHost'ning Environment Variables bo‘limiga kiriting.
-- Supabase service-role/secret key'ni faqat server muhitida saqlang.
-- `.env` fayli Git tomonidan kuzatilmaydi.
+Schema: [database/kinobot_schema.sql](database/kinobot_schema.sql). RLS yoqilgan; bot Supabase server-side key orqali REST API'ga ulanadi. Service-role key hech qachon frontend yoki ommaviy kodga qo‘yilmasin.
 
-## Database
-
-Supabase PostgreSQL sxemasi: [database/kinobot_schema.sql](database/kinobot_schema.sql). RLS yoqilgan; ilova uchun aniq RLS siyosatlari va server-side database ulanishi keyingi bosqichda sozlanadi.
+Kontentni faqat tarqatish huquqingiz mavjud bo‘lsa qo‘shing.
