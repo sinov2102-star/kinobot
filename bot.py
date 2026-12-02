@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 from html import escape
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from aiogram import Bot, Dispatcher, F
@@ -11,7 +12,7 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice, Message, PreCheckoutQuery
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 log = logging.getLogger("kinobot")
@@ -39,6 +40,7 @@ class AddMovie(StatesGroup):
     type = State()
     year = State()
     description = State()
+    custom_year = State()
 
 def db_ready():
     return bool(SUPABASE_URL and SUPABASE_KEY)
@@ -115,52 +117,98 @@ async def admin(message: Message):
 @dp.message(Command("addmovie"))
 async def add_movie_start(message: Message, state: FSMContext):
     if message.from_user.id not in ADMIN_IDS:
-        return await message.answer("⛔ Ruxsat yo‘q.")
+        return await message.answer("⛔ Sizda admin huquqi yo‘q.")
+    await state.clear()
     await state.set_state(AddMovie.title_uz)
-    await message.answer("Kino nomini o‘zbekcha yuboring:")
+    await message.answer("🎄 <b>Yangi kino qo‘shish</b>\n\n1️⃣ Kino nomini o‘zbekcha yuboring:")
 
 @dp.message(AddMovie.title_uz)
 async def add_title_uz(message: Message, state: FSMContext):
+    if not message.text or not message.text.strip():
+        return await message.answer("✍️ Iltimos, kino nomini matn ko‘rinishida yuboring.")
     await state.update_data(title_uz=message.text.strip())
     await state.set_state(AddMovie.title_ru)
-    await message.answer("Ruscha nomini yuboring (bo‘lmasa o‘zbekcha nomni takrorlang):")
+    await message.answer("2️⃣ Ruscha nomini yuboring. Agar mavjud bo‘lmasa, o‘zbekcha nomni takrorlang:")
 
 @dp.message(AddMovie.title_ru)
 async def add_title_ru(message: Message, state: FSMContext):
+    if not message.text or not message.text.strip():
+        return await message.answer("✍️ Iltimos, ruscha nomini matn ko‘rinishida yuboring.")
     await state.update_data(title_ru=message.text.strip())
     await state.set_state(AddMovie.type)
-    await message.answer("Turini tanlang: movie / series / anime / cartoon / documentary")
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🎬 Film", callback_data="addtype:movie"),
+         InlineKeyboardButton(text="📺 Serial", callback_data="addtype:series")],
+        [InlineKeyboardButton(text="🍥 Anime", callback_data="addtype:anime"),
+         InlineKeyboardButton(text="🐻 Multfilm", callback_data="addtype:cartoon")],
+        [InlineKeyboardButton(text="🎞 Hujjatli film", callback_data="addtype:documentary")]
+    ])
+    await message.answer("3️⃣ <b>Kontent turini tanlang:</b>", reply_markup=kb)
 
-@dp.message(AddMovie.type)
-async def add_type(message: Message, state: FSMContext):
-    val = message.text.strip().lower()
-    if val not in {"movie","series","anime","cartoon","documentary"}:
-        return await message.answer("Noto‘g‘ri tur. movie, series, anime, cartoon yoki documentary yozing.")
+@dp.callback_query(F.data.startswith("addtype:"))
+async def add_type(c: CallbackQuery, state: FSMContext):
+    if await state.get_state() != AddMovie.type.state:
+        return await c.answer("Bu tanlov muddati tugagan.", show_alert=True)
+    val = c.data.split(":", 1)[1]
+    labels = {"movie":"Film", "series":"Serial", "anime":"Anime", "cartoon":"Multfilm", "documentary":"Hujjatli film"}
+    if val not in labels:
+        return await c.answer("Noto‘g‘ri tur.", show_alert=True)
     await state.update_data(content_type=val)
     await state.set_state(AddMovie.year)
-    await message.answer("Chiqqan yilini yozing (masalan 2024), noma’lum bo‘lsa 0:")
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="2026", callback_data="addyear:2026"),
+         InlineKeyboardButton(text="2025", callback_data="addyear:2025"),
+         InlineKeyboardButton(text="2024", callback_data="addyear:2024")],
+        [InlineKeyboardButton(text="2023", callback_data="addyear:2023"),
+         InlineKeyboardButton(text="2022", callback_data="addyear:2022"),
+         InlineKeyboardButton(text="2021", callback_data="addyear:2021")],
+        [InlineKeyboardButton(text="✍️ Boshqa yil", callback_data="addyear:custom"),
+         InlineKeyboardButton(text="❔ Noma’lum", callback_data="addyear:0")]
+    ])
+    await c.answer("Tur tanlandi")
+    await c.message.answer(f"✅ Tanlandi: {labels[val]}\n\n4️⃣ <b>Chiqqan yilini tanlang:</b>", reply_markup=kb)
 
-@dp.message(AddMovie.year)
-async def add_year(message: Message, state: FSMContext):
-    try: year = int(message.text.strip())
-    except ValueError: return await message.answer("Yil raqam bo‘lishi kerak.")
-    if year and not 1888 <= year <= 2200: return await message.answer("Yil 1888–2200 oralig‘ida bo‘lsin.")
+@dp.callback_query(F.data.startswith("addyear:"))
+async def add_year_choice(c: CallbackQuery, state: FSMContext):
+    if await state.get_state() != AddMovie.year.state:
+        return await c.answer("Bu tanlov muddati tugagan.", show_alert=True)
+    value = c.data.split(":", 1)[1]
+    if value == "custom":
+        await state.set_state(AddMovie.custom_year)
+        await c.answer()
+        return await c.message.answer("📅 Chiqqan yilini raqam bilan yuboring (masalan: 2020):")
+    year = int(value)
     await state.update_data(release_year=year or None)
     await state.set_state(AddMovie.description)
-    await message.answer("Qisqa tavsifini yozing:")
+    await c.answer("Yil tanlandi")
+    await c.message.answer("5️⃣ 📝 <b>Kino haqida qisqa tavsif yuboring:</b>")
+
+@dp.message(AddMovie.custom_year)
+async def add_custom_year(message: Message, state: FSMContext):
+    try:
+        year = int(message.text.strip())
+    except (ValueError, AttributeError):
+        return await message.answer("📅 Yilni raqam bilan yuboring. Masalan: 2020")
+    if not 1888 <= year <= 2200:
+        return await message.answer("⚠️ Yil 1888–2200 oralig‘ida bo‘lishi kerak.")
+    await state.update_data(release_year=year)
+    await state.set_state(AddMovie.description)
+    await message.answer("5️⃣ 📝 <b>Kino haqida qisqa tavsif yuboring:</b>")
 
 @dp.message(AddMovie.description)
 async def add_desc(message: Message, state: FSMContext):
+    if not message.text or not message.text.strip():
+        return await message.answer("📝 Iltimos, qisqa tavsifni matn ko‘rinishida yuboring.")
     data = await state.get_data()
     data["synopsis_uz"] = message.text.strip()
     data["status"] = "published"
     data["created_by"] = None
     try:
         await api("POST", "movies", payload=data)
-        await message.answer("✅ Kino katalogga qo‘shildi.")
+        await message.answer("🎉 <b>Kino katalogga muvaffaqiyatli qo‘shildi!</b>\n❄️ Yana kino qo‘shish uchun /addmovie buyrug‘ini yuboring.")
     except Exception:
         log.exception("Movie insert failed")
-        await message.answer("❌ Saqlash amalga oshmadi. Supabase sozlamalari va jadval ruxsatlarini tekshiring.")
+        await message.answer("❌ Saqlash amalga oshmadi. Supabase sozlamalari va jadval ustunlarini tekshiring.")
     await state.clear()
 
 @dp.callback_query(F.data == "search")
@@ -248,10 +296,110 @@ async def profile(c: CallbackQuery):
         await c.message.answer(f"👤 <b>Profil</b>\nID: <code>{u['telegram_id']}</code>\nTil: O‘zbekcha\nObuna: Free")
     except Exception as e: await c.message.answer(f"Profilni yuklash xatosi: {escape(str(e))}")
 
+PREMIUM_PRICE_UZS = 19990
+PREMIUM_PRICE_STARS = 199
+PREMIUM_DAYS = 30
+
+def premium_payment_kb():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="⭐ Telegram Stars orqali to‘lash", callback_data="pay:stars")],
+        [InlineKeyboardButton(text="💳 So‘mda to‘lash", callback_data="pay:uzs")]
+    ])
+
 @dp.callback_query(F.data == "premium")
 async def premium(c: CallbackQuery):
     await c.answer()
-    await c.message.answer("💎 <b>KinoBot Premium</b>\nNarxi: 19 990 so‘m / 30 kun\nTo‘lov integratsiyasi keyingi bosqichda ulanadi.")
+    await c.message.answer(
+        "🎄 <b>KinoBot Premium</b>\n\n"
+        "💎 30 kunlik Premium obuna\n"
+        f"⭐ Telegram Stars: <b>{PREMIUM_PRICE_STARS} Stars</b>\n"
+        f"💳 O‘zbekiston so‘mi: <b>{PREMIUM_PRICE_UZS:,} so‘m</b>\n\n"
+        "✨ Premium imkoniyatlardan foydalanish uchun to‘lov usulini tanlang:",
+        reply_markup=premium_payment_kb()
+    )
+
+@dp.callback_query(F.data == "pay:uzs")
+async def pay_uzs(c: CallbackQuery):
+    await c.answer()
+    await c.message.answer("🛠 <b>So‘mda to‘lov qilish bo‘limida texnik ishlar ketmoqda.</b>\n❄️ Tayyor bo‘lgach, ushbu usul ham ishga tushadi.")
+
+@dp.callback_query(F.data == "pay:stars")
+async def pay_stars(c: CallbackQuery, bot: Bot):
+    await c.answer()
+    try:
+        await ensure_user(c.from_user)
+        await bot.send_invoice(
+            chat_id=c.from_user.id,
+            title="KinoBot Premium — 30 kun",
+            description="KinoBot Premium obunasi: 30 kunlik foydalanish.",
+            payload=f"kinobot_premium_30_{c.from_user.id}",
+            provider_token="",
+            currency="XTR",
+            prices=[LabeledPrice(label="KinoBot Premium — 30 kun", amount=PREMIUM_PRICE_STARS)],
+            start_parameter="kinobot-premium"
+        )
+    except Exception:
+        log.exception("Telegram Stars invoice creation failed")
+        await c.message.answer("❌ To‘lov oynasini ochib bo‘lmadi. Keyinroq qayta urinib ko‘ring.")
+
+@dp.pre_checkout_query()
+async def pre_checkout(pre_checkout_query: PreCheckoutQuery):
+    await pre_checkout_query.answer(ok=True)
+
+@dp.message(F.successful_payment)
+async def successful_payment(message: Message):
+    payment = message.successful_payment
+    try:
+        user = await ensure_user(message.from_user)
+        provider_id = payment.telegram_payment_charge_id
+        # Save the successful charge first; the database has a unique provider/payment ID constraint.
+        saved = await api("POST", "payments", payload={
+            "user_id": user["id"],
+            "provider": "telegram_stars",
+            "provider_payment_id": provider_id,
+            "currency": "XTR",
+            "amount": payment.total_amount,
+            "status": "paid",
+            "paid_at": datetime.now(timezone.utc).isoformat(),
+            "raw_payload": {
+                "invoice_payload": payment.invoice_payload,
+                "telegram_payment_charge_id": payment.telegram_payment_charge_id,
+                "provider_payment_charge_id": payment.provider_payment_charge_id
+            }
+        })
+        plans = await api("GET", "subscription_plans", {
+            "code": "eq.premium_30",
+            "select": "id",
+            "limit": "1"
+        })
+        if plans:
+            plan = plans[0]
+        else:
+            created = await api("POST", "subscription_plans", payload={
+                "code": "premium_30",
+                "name_uz": "Premium — 30 kun",
+                "name_ru": "Premium — 30 дней",
+                "price_uzs": PREMIUM_PRICE_UZS,
+                "price_stars": PREMIUM_PRICE_STARS,
+                "duration_days": PREMIUM_DAYS,
+                "is_active": True
+            })
+            plan = created[0]
+        now = datetime.now(timezone.utc)
+        subscription = await api("POST", "subscriptions", payload={
+            "user_id": user["id"],
+            "plan_id": plan["id"],
+            "status": "active",
+            "starts_at": now.isoformat(),
+            "ends_at": (now + timedelta(days=PREMIUM_DAYS)).isoformat()
+        })
+        await api("PATCH", "payments", {"provider":"eq.telegram_stars", "provider_payment_id":f"eq.{provider_id}"},
+                  {"subscription_id": subscription[0]["id"]})
+        await api("PATCH", "users", {"id":f"eq.{user['id']}"}, {"is_premium": True})
+        await message.answer("🎉 <b>To‘lov muvaffaqiyatli!</b>\n💎 KinoBot Premium 30 kun faollashtirildi. Yoqimli tomosha!")
+    except Exception:
+        log.exception("Successful Stars payment processing failed")
+        await message.answer("⚠️ To‘lov qabul qilindi, lekin obunani faollashtirishda muammo yuz berdi. Admin bilan bog‘laning.")
 
 @dp.callback_query(F.data == "ai")
 async def ai(c: CallbackQuery):
