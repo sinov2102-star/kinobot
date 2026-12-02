@@ -459,9 +459,10 @@ async def movie_detail(c: CallbackQuery, bot: Bot):
         })
         title = escape(movie.get("title_uz") or movie.get("title_ru") or "Nomsiz")
         year = f" · {movie['release_year']}" if movie.get("release_year") else ""
-        desc = escape(movie.get("synopsis_uz") or "Tavsif mavjud emas.")
-        rating = float(movie.get("average_rating") or 0)
-        count = int(movie.get("ratings_count") or 0)
+        raw_desc = (movie.get("synopsis_uz") or "Tavsif mavjud emas.").strip()
+        if len(raw_desc) > 800:
+            raw_desc = raw_desc[:797] + "..."
+        desc = escape(raw_desc)
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="⭐ Reyting berish", callback_data=f"rateopen:{movie_id}")],
             [InlineKeyboardButton(text="❤️ Sevimlilarga qo‘shish", callback_data=f"fav:{movie_id}")],
